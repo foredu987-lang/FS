@@ -1,14 +1,31 @@
 /**
  * 雲林縣立飛沙國民中學 115學年度第1學期
  * 課務排代、調課與月結管理系統 - 動態課表核心引擎 (js/schedule.js)
- * 修正重點：
- * 1. 班級課表全面拔除「⚡兼課」標籤，學生與訪客視角乾淨純粹
- * 2. 訪客/學生模式鎖定班級課表，隱藏圖例兼課項目與教師個人排課資訊卡
- * 3. 課務組長(admin)僅在「教師課表」視角才顯示兼課標記與排課時數卡
+ * 
+ * 核心修正：
+ * 1. 全面根除「協同」字樣，統一正名為「調」或「代」：
+ *    - 調課標記：調入 (調: 施銘權)、移至... (調: 施銘權)
+ *    - 代課標記：代: 阮建安、由 施銘權 代
+ * 2. 內建 cleanCourseName 字串過濾清洗，徹底去除舊資料之 (代...)、空堂等綴詞污染
+ * 3. 雙向調課完整連動：申請教師與調課教師兩造課表皆正確反映「調出」與「調入」
+ * 4. 左右雙色塊區分（左科目/右老師或班級）＋ 週一三五/週二四節奏欄位交錯
  */
 
 window.currentWeek = 1;
 window.scheduleViewMode = 'class';
+
+// 輔助函式：徹底清洗字串，去除 (代...)、(調...)、(協同...)、空堂等暫時綴詞
+function cleanCourseName(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/\(代.*?\)/g, '')
+    .replace(/\(調.*?\)/g, '')
+    .replace(/\(協同.*?\)/g, '')
+    .replace(/\(同班可調\)/g, '')
+    .replace(/\(⚠️.*?\)/g, '')
+    .replace(/空堂對調/g, '')
+    .trim();
+}
 
 function initAcademicWeek() {
   const config = window.FEISHA_SYSTEM_CONFIG || { startDate: '2026-08-31T00:00:00', totalWeeks: 21 };
@@ -43,7 +60,13 @@ function getWeekDates(weekNum) {
     const m = cur.getMonth() + 1;
     const d = cur.getDate();
     const rocStr = `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
-    weekDates.push({ month: m, date: d, fullRoc: rocStr });
+    weekDates.push({ 
+      day: i + 1,
+      year: cur.getFullYear(),
+      month: m, 
+      date: d, 
+      fullRoc: rocStr 
+    });
   }
   return weekDates;
 }
@@ -86,7 +109,6 @@ function initScheduleTargetSelect() {
   if (!sel) return;
   const role = window.currentUser?.role || 'guest';
 
-  // 訪客或班級模式：僅呈現班級清單 (701 ~ 902)
   if (window.scheduleViewMode === 'class' || role === 'guest') {
     const cur = sel.value;
     sel.innerHTML = `
@@ -96,7 +118,6 @@ function initScheduleTargetSelect() {
       <option value="902" ${cur === '902' ? 'selected' : ''}>902 班課表</option>
     `;
   } else {
-    // 登入教師或組長：呈現教師清單
     const roster = window.TEACHER_ROSTER || {};
     let h = '';
     const currentTeacher = window.currentUser?.teacherName;
@@ -110,7 +131,6 @@ function initScheduleTargetSelect() {
 
 function setViewMode(m) {
   const role = window.currentUser?.role || 'guest';
-  // 訪客/學生強制鎖定班級課表
   if (role === 'guest' && m !== 'class') return;
 
   window.scheduleViewMode = m;
@@ -163,7 +183,6 @@ function renderScheduleGrid() {
   const allTasks = window.appData?.tasks || [];
   const allSwaps = window.appData?.swaps || [];
 
-  // 控制底部圖例：僅組長(admin)可見「兼課超鐘點」圖例，其餘身分一律隱藏
   if (legendOvertime) {
     if (isAdmin) {
       legendOvertime.classList.remove('hidden');
@@ -172,21 +191,25 @@ function renderScheduleGrid() {
     }
   }
 
-  // 1. 表頭渲染
-  let th = `<tr><th class="py-3 px-2 text-xs font-bold text-slate-500 border-r border-slate-200 w-24 bg-slate-50">節次</th>`;
+  // 1. 表頭渲染：週一、三、五 (單數日藍底) vs 週二、四 (雙數日灰底)，每日嚴格等寬
+  let th = `<tr><th class="py-2.5 px-1 text-xs font-bold text-slate-500 border-r border-slate-200 w-20 sm:w-24 bg-slate-50">節次</th>`;
   wNames.forEach((name, idx) => {
     const d = weekDates[idx];
+    const isOddDay = (idx === 0 || idx === 2 || idx === 4);
+    const thBg = isOddDay ? 'bg-indigo-50/80 text-indigo-950 border-indigo-200' : 'bg-slate-100 text-slate-700 border-slate-200';
+    const tagDot = isOddDay ? '<span class="w-1.5 h-1.5 rounded-full bg-indigo-500 inline-block mr-1"></span>' : '';
+
     th += `
-      <th class="py-3 px-2 border-r border-slate-200 text-slate-700 font-bold">
-        <div class="text-sm">${name}</div>
-        <div class="text-xs font-mono text-slate-400 mt-0.5">${d.month}/${d.date}</div>
+      <th class="py-2.5 px-1 border-r ${thBg} font-bold w-[calc((100%-5.5rem)/5)]">
+        <div class="text-xs sm:text-sm flex items-center justify-center">${tagDot}${name}</div>
+        <div class="text-[11px] font-mono opacity-70 mt-0.5">${d.month}/${d.date}</div>
       </th>
     `;
   });
   th += `</tr>`;
   thead.innerHTML = th;
 
-  // 2. 教師兼課總覽資訊卡 (僅組長或該教師本人在教師課表視角可見；訪客/學生絕對隱藏)
+  // 2. 教師兼課總覽資訊卡
   const canViewOverloadCard = isAdmin || (role === 'teacher' && window.currentUser?.teacherName === target);
   if (window.scheduleViewMode === 'teacher' && roster[target] && canViewOverloadCard) {
     overloadCard.classList.remove('hidden');
@@ -197,14 +220,14 @@ function renderScheduleGrid() {
     const dMap = {'1':'週一','2':'週二','3':'週三','4':'週四','5':'週五'};
     let bHtml = (t.overloadPeriods || []).map(p => {
       const [day, per] = p.split('-');
-      return `<span class="inline-flex items-center text-xs px-2.5 py-1 rounded-md bg-amber-100 text-amber-900 border border-amber-300 font-bold">⚡ ${dMap[day]||day} 第 ${per} 節 (超鐘點兼課)</span>`;
+      return `<span class="inline-flex items-center text-xs px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 font-bold">⚡ ${dMap[day]||day} 第 ${per} 節</span>`;
     }).join('');
     document.getElementById('cardOverloadPeriodsList').innerHTML = bHtml || '<span class="text-xs text-slate-400">無固定兼課超額</span>';
   } else {
     overloadCard.classList.add('hidden');
   }
 
-  // 3. 課表格網
+  // 3. 課表格網主體
   let tb = '';
   periodsConfig.forEach(per => {
     const pNum = per.period;
@@ -212,13 +235,13 @@ function renderScheduleGrid() {
     const is8 = pNum === 8;
 
     tb += `
-      <tr class="${is0 ? 'bg-amber-50/20' : (is8 ? 'bg-purple-50/20' : 'hover:bg-slate-50/50')}">
-        <td class="py-2.5 px-2 border-r border-slate-200 bg-slate-50/90 text-center align-middle">
-          <div class="text-sm font-black ${is0 ? 'text-amber-800' : (is8 ? 'text-purple-900' : 'text-slate-800')}">${per.name}</div>
-          <div class="text-[11px] text-slate-500 font-mono mt-0.5">${per.startTime}</div>
-          <div class="text-[11px] text-slate-500 font-mono">${per.endTime}</div>
-          ${is0 ? '<span class="inline-block mt-1 text-[10px] px-1.5 py-0.2 bg-amber-100 text-amber-800 font-bold rounded">晨光時段</span>' : ''}
-          ${is8 ? '<span class="inline-block mt-1 text-[10px] px-1.5 py-0.2 bg-purple-100 text-purple-800 font-bold rounded">第八節</span>' : ''}
+      <tr class="${is0 ? 'bg-amber-50/20' : (is8 ? 'bg-purple-50/20' : 'hover:bg-slate-50/40')}">
+        <td class="py-2 px-1 border-r border-slate-200 bg-slate-50/90 text-center align-middle w-20 sm:w-24">
+          <div class="text-xs sm:text-sm font-black ${is0 ? 'text-amber-800' : (is8 ? 'text-purple-900' : 'text-slate-800')}">${per.name}</div>
+          <div class="text-[10px] text-slate-500 font-mono leading-tight mt-0.5">${per.startTime}</div>
+          <div class="text-[10px] text-slate-500 font-mono leading-tight">${per.endTime}</div>
+          ${is0 ? '<span class="inline-block mt-0.5 text-[9px] px-1 bg-amber-100 text-amber-800 font-bold rounded">晨光</span>' : ''}
+          ${is8 ? '<span class="inline-block mt-0.5 text-[9px] px-1 bg-purple-100 text-purple-800 font-bold rounded">第八節</span>' : ''}
         </td>
     `;
 
@@ -226,10 +249,12 @@ function renderScheduleGrid() {
       const dateInfo = weekDates[dayIdx - 1];
       const rocDateStr = dateInfo.fullRoc;
       const periodKey = `${dayIdx}-${pNum}`;
+      const isOddDay = (dayIdx === 1 || dayIdx === 3 || dayIdx === 5);
+      const colBg = isOddDay ? 'bg-white' : 'bg-slate-50/60';
 
-      tb += `<td class="p-1.5 border-r border-slate-200 h-24 align-middle text-left relative">`;
+      tb += `<td class="p-1 border-r border-slate-200 ${colBg} min-h-[58px] h-16 align-middle text-left relative overflow-hidden">`;
 
-      // A. 第 0 節早自習
+      // A. 第 0 節早自習 (左邊紅字「早 自 習」、右邊黑字「班級」)
       if (is0) {
         if (window.scheduleViewMode === 'class') {
           const defaultHomeroom = homeroomMap[target] || '導師';
@@ -237,17 +262,25 @@ function renderScheduleGrid() {
 
           if (homeroomTask) {
             tb += `
-              <div class="h-full w-full p-2 rounded-lg bg-amber-50 border-2 border-amber-400 text-xs flex flex-col justify-between">
-                <div class="flex items-center justify-between"><span class="text-xs font-black text-amber-950">🚩 代理導師晨輔</span><span class="text-[10px] px-1 bg-amber-200 text-amber-900 font-bold rounded">代導</span></div>
-                <div class="text-xs font-bold text-amber-900">代導師：${homeroomTask.subTeacher}</div>
-                <div class="text-[10px] text-amber-700 truncate">原任導師：${homeroomTask.origTeacher || defaultHomeroom} (差假)</div>
+              <div class="h-full w-full rounded-lg border-2 border-amber-400 bg-amber-50 flex overflow-hidden shadow-2xs">
+                <div class="w-1/2 bg-amber-100/80 border-r border-amber-200 flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
+                  <span class="text-[9px] px-1 ml-1 bg-amber-200 text-amber-900 font-bold rounded">代導</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-bold text-amber-900 truncate">${homeroomTask.subTeacher}</span>
+                </div>
               </div>
             `;
           } else {
             tb += `
-              <div class="h-full w-full p-2 rounded-lg border border-dashed border-amber-200 bg-amber-50/40 text-xs flex flex-col justify-between">
-                <div class="text-xs font-bold text-amber-900">晨間自習 / 導師時間</div>
-                <div class="text-[11px] text-amber-800">常任導師：${defaultHomeroom}</div>
+              <div class="h-full w-full rounded-lg border border-dashed border-amber-300 bg-amber-50/40 flex overflow-hidden shadow-2xs">
+                <div class="w-1/2 bg-amber-50/80 border-r border-amber-200 flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-bold text-amber-900 truncate">${defaultHomeroom}</span>
+                </div>
               </div>
             `;
           }
@@ -255,28 +288,40 @@ function renderScheduleGrid() {
           // 教師視角
           const isSubHomeroom = allTasks.find(t => String(t.date).trim() === rocDateStr && t.subTeacher === target && (Number(t.homeroomFee) > 0 || String(t.classPeriod).includes('代導')));
           const isOrigHomeroom = allTasks.find(t => String(t.date).trim() === rocDateStr && t.origTeacher === target && (Number(t.homeroomFee) > 0 || String(t.classPeriod).includes('代導')));
+          const isHomeroomClass = Object.keys(homeroomMap).find(c => homeroomMap[c] === target);
 
           if (isSubHomeroom) {
             tb += `
-              <div class="h-full w-full p-2 rounded-lg bg-amber-100 border border-amber-400 text-xs flex flex-col justify-between">
-                <span class="text-xs font-black text-amber-950">🚩 代理導師出勤</span>
-                <div class="text-xs font-bold text-amber-900">${extractClassId(isSubHomeroom.classPeriod)} 班代導</div>
+              <div class="h-full w-full rounded-lg border-2 border-amber-400 bg-amber-100 flex overflow-hidden shadow-2xs">
+                <div class="w-1/2 bg-amber-200/70 border-r border-amber-300 flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
+                  <span class="text-[9px] px-1 ml-1 bg-amber-300 text-amber-950 font-bold rounded">代導</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-amber-950 font-mono tracking-wider">${extractClassId(isSubHomeroom.classPeriod)}</span>
+                </div>
               </div>
             `;
           } else if (isOrigHomeroom) {
             tb += `
-              <div class="h-full w-full p-2 rounded-lg bg-rose-50 border border-rose-300 text-xs flex flex-col justify-between">
-                <span class="text-xs font-bold text-rose-800">公差請假 (代導已排)</span>
-                <div class="text-[10px] text-rose-700">代導師：${isOrigHomeroom.subTeacher}</div>
+              <div class="h-full w-full rounded-lg border border-rose-300 bg-rose-50 flex items-center justify-between px-2 shadow-2xs">
+                <span class="text-xs font-bold text-rose-700 line-through">早自習 ${isHomeroomClass || ''}</span>
+                <span class="text-[10px] text-rose-700 truncate ml-1">代:${isOrigHomeroom.subTeacher}</span>
+              </div>
+            `;
+          } else if (isHomeroomClass) {
+            tb += `
+              <div class="h-full w-full rounded-lg border border-slate-300 bg-white flex overflow-hidden shadow-2xs">
+                <div class="w-1/2 bg-rose-50/80 border-r border-slate-200 flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs sm:text-sm font-black text-slate-800 font-mono tracking-wider">${isHomeroomClass}</span>
+                </div>
               </div>
             `;
           } else {
-            const isHomeroomClass = Object.keys(homeroomMap).find(c => homeroomMap[c] === target);
-            if (isHomeroomClass) {
-              tb += `<div class="h-full w-full p-2 rounded-lg border border-slate-200 bg-white text-xs flex flex-col justify-between"><span class="text-xs font-bold text-slate-700">${isHomeroomClass} 晨間巡查</span><span class="text-[10px] text-slate-400">導師常態時間</span></div>`;
-            } else {
-              tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
-            }
+            tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
           }
         }
         tb += `</td>`;
@@ -285,86 +330,209 @@ function renderScheduleGrid() {
 
       // B. 第 1 ~ 8 節
       if (window.scheduleViewMode === 'class') {
-        // === 班級課表模式：徹底移除任何 ⚡兼課 標籤，保護教學隱私 ===
         const specialEdId = target === '701' ? '學701' : (target === '801' ? '學801' : null);
         const baseClass = baselineMatrix.find(b => b.classId === target && b.day === dayIdx && b.period === pNum);
         const specialClass = specialEdId ? baselineMatrix.find(b => b.classId === specialEdId && b.day === dayIdx && b.period === pNum) : null;
+        
+        // 代課檢索
         const classTask = allTasks.find(t => String(t.date).trim() === rocDateStr && extractPeriodNum(t.period, t.classPeriod) === pNum && extractClassId(t.classPeriod) === target);
+
+        // 班級調課檢索：檢核當天此班此節是否有調入課堂
+        let swapInClass = null;
+        for (const s of allSwaps) {
+          if (s.status === '已作廢') continue;
+          if (String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === pNum && extractClassId(cleanCourseName(s.origClassSubject)) === target) {
+            // 原課在此節，已調移至他處，由調課教師在此上課
+            swapInClass = {
+              course: cleanCourseName(s.targetClassSubject),
+              teacher: s.targetTeacher,
+              tag: '調'
+            };
+            break;
+          }
+          if (String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === pNum && extractClassId(cleanCourseName(s.targetClassSubject)) === target) {
+            // 調移時段在此節，由申請教師在此上課
+            swapInClass = {
+              course: cleanCourseName(s.origClassSubject),
+              teacher: s.origTeacher,
+              tag: '調'
+            };
+            break;
+          }
+        }
 
         if (classTask) {
           tb += `
-            <div class="h-full w-full p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-xs shadow-2xs flex flex-col justify-between">
-              <div class="flex items-center justify-between"><span class="text-base font-black text-emerald-950 truncate">${classTask.subject || baseClass?.subject || '代課'}</span><span class="text-[10px] px-1.5 py-0.2 rounded bg-emerald-200 text-emerald-900 font-extrabold">公費代</span></div>
-              <div class="text-xs text-emerald-900 font-bold truncate">代課師：${classTask.subTeacher}</div>
-              <div class="text-[10px] text-emerald-700 truncate">原任：${classTask.origTeacher || baseClass?.teacher}</div>
+            <div class="h-full w-full rounded-lg border border-emerald-300 bg-emerald-50 flex overflow-hidden shadow-2xs">
+              <div class="w-1/2 bg-emerald-100/80 border-r border-emerald-200 flex items-center justify-center px-1.5 truncate">
+                <span class="text-xs sm:text-sm font-black text-emerald-950 truncate">${cleanCourseName(classTask.subject) || baseClass?.subject || '代課'}</span>
+                <span class="text-[9px] px-1 ml-1 rounded bg-emerald-200 text-emerald-900 font-extrabold flex-shrink-0">公費代</span>
+              </div>
+              <div class="w-1/2 bg-white flex items-center justify-center px-1.5">
+                <span class="text-xs sm:text-sm font-bold text-emerald-900 truncate">${classTask.subTeacher} (代)</span>
+              </div>
+            </div>
+          `;
+        } else if (swapInClass) {
+          // 班級調課呈現
+          tb += `
+            <div class="h-full w-full rounded-lg border-2 border-indigo-500 bg-indigo-50 flex overflow-hidden shadow-2xs">
+              <div class="w-1/2 bg-indigo-100/80 border-r border-indigo-200 flex items-center justify-center px-1.5 truncate">
+                <span class="text-xs sm:text-sm font-black text-indigo-950 truncate">${swapInClass.course}</span>
+                <span class="text-[9px] px-1 ml-1 rounded bg-indigo-200 text-indigo-900 font-extrabold flex-shrink-0">調</span>
+              </div>
+              <div class="w-1/2 bg-white flex items-center justify-center px-1.5">
+                <span class="text-xs sm:text-sm font-bold text-indigo-900 truncate">${swapInClass.teacher} (調)</span>
+              </div>
+            </div>
+          `;
+        } else if (baseClass && specialClass) {
+          // 特教抽離與原班課堂 (左右各半，右卡右上角紅字「抽」)
+          tb += `
+            <div class="grid grid-cols-2 gap-1 h-full w-full">
+              <!-- 左卡：原班常態課 -->
+              <div class="rounded-md border border-slate-300 bg-white flex overflow-hidden shadow-2xs">
+                <div class="w-1/2 bg-indigo-50/80 border-r border-slate-200 flex items-center justify-center px-1">
+                  <span class="text-xs font-black text-indigo-950 text-center leading-tight truncate">${baseClass.subject}</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs font-bold text-slate-700 text-center truncate">${baseClass.teacher}</span>
+                </div>
+              </div>
+              <!-- 右卡：特教抽離課堂 -->
+              <div class="rounded-md border border-purple-300 bg-purple-50/90 flex overflow-hidden relative shadow-2xs">
+                <span class="absolute top-0 right-1 text-[10px] font-black text-rose-600 leading-none">抽</span>
+                <div class="w-1/2 bg-purple-100/70 border-r border-purple-200 flex items-center justify-center px-1">
+                  <span class="text-xs font-black text-purple-950 text-center leading-tight truncate">${specialClass.subject}</span>
+                </div>
+                <div class="w-1/2 bg-white flex items-center justify-center px-1">
+                  <span class="text-xs font-bold text-purple-900 text-center truncate">${specialClass.teacher}</span>
+                </div>
+              </div>
             </div>
           `;
         } else if (baseClass) {
-          // 班級課表：純粹顯示科目與授課教師，絕不出現 ⚡兼課 標籤
+          // 一般單一常態課
           tb += `
-            <div class="h-full w-full p-2 rounded-lg border border-slate-200/80 bg-white hover:border-indigo-400 hover:shadow-xs transition flex flex-col justify-between">
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-base font-black text-slate-800 tracking-wide truncate">${baseClass.subject}</span>
+            <div class="h-full w-full rounded-lg border border-slate-200/90 bg-white hover:border-indigo-400 hover:shadow-2xs transition flex overflow-hidden shadow-2xs">
+              <div class="w-1/2 bg-indigo-50/70 border-r border-slate-200 flex items-center justify-center px-2">
+                <span class="text-xs sm:text-sm font-black text-indigo-950 tracking-wide truncate">${baseClass.subject}</span>
               </div>
-              <div class="text-sm font-semibold text-slate-600">${baseClass.teacher}</div>
-              ${specialClass ? `<div class="mt-1 pt-1 border-t border-purple-100 flex items-center justify-between text-[11px] text-purple-700 font-bold bg-purple-50/70 px-1.5 py-0.5 rounded"><span>♿ 抽離：${specialClass.teacher}</span><span class="font-normal text-[10px]">(${specialClass.subject})</span></div>` : ''}
+              <div class="w-1/2 bg-white flex items-center justify-center px-2">
+                <span class="text-xs sm:text-sm font-bold text-slate-700 truncate">${baseClass.teacher}</span>
+              </div>
             </div>
           `;
         } else {
-          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-sm">—</div>`;
+          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
         }
       } else {
-        // === 教師個人課表模式 (僅登入教師與組長可見) ===
+        // 教師個人視角
         const baseClass = baselineMatrix.find(b => b.teacher === target && b.day === dayIdx && b.period === pNum);
+        
+        // 代課判斷
         const subbingTask = allTasks.find(t => String(t.date).trim() === rocDateStr && extractPeriodNum(t.period, t.classPeriod) === pNum && t.subTeacher === target);
         const absentTask = allTasks.find(t => String(t.date).trim() === rocDateStr && extractPeriodNum(t.period, t.classPeriod) === pNum && t.origTeacher === target);
-        const swapOut = allSwaps.find(s => String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === pNum && s.origTeacher === target);
-        const swapIn = allSwaps.find(s => String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === pNum && s.origTeacher === target);
+        
+        // 調課雙向全面判定 (徹底杜絕「協同」字眼)
+        let swapOutInfo = null;
+        let swapInInfo = null;
+
+        for (const s of allSwaps) {
+          if (s.status === '已作廢') continue;
+
+          // 狀況 1：當前教師是 origTeacher
+          if (s.origTeacher === target) {
+            if (String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === pNum) {
+              swapOutInfo = {
+                course: cleanCourseName(s.origClassSubject),
+                partner: s.targetTeacher,
+                movedTo: `${s.targetDate} 第${s.targetPeriod}節`
+              };
+              break;
+            }
+            if (String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === pNum) {
+              swapInInfo = {
+                course: cleanCourseName(s.origClassSubject),
+                partner: s.targetTeacher
+              };
+              break;
+            }
+          }
+
+          // 狀況 2：當前教師是 targetTeacher (調課教師)
+          if (s.targetTeacher === target) {
+            if (String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === pNum) {
+              swapOutInfo = {
+                course: cleanCourseName(s.targetClassSubject),
+                partner: s.origTeacher,
+                movedTo: `${s.origDate} 第${s.origPeriod}節`
+              };
+              break;
+            }
+            if (String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === pNum) {
+              swapInInfo = {
+                course: cleanCourseName(s.targetClassSubject) || cleanCourseName(s.origClassSubject),
+                partner: s.origTeacher
+              };
+              break;
+            }
+          }
+        }
 
         if (subbingTask) {
+          // 代他人之課
           tb += `
-            <div class="h-full w-full p-2.5 rounded-lg bg-emerald-100/90 border-2 border-emerald-500 text-xs shadow-xs flex flex-col justify-between">
-              <div class="flex items-center justify-between"><span class="text-base font-black text-emerald-950 truncate">${extractClassId(subbingTask.classPeriod)} ${subbingTask.subject || '代課'}</span><span class="text-[10px] px-1.5 py-0.2 rounded bg-emerald-300 text-emerald-950 font-black">公費代課</span></div>
-              <div class="text-xs text-emerald-900 font-bold truncate">代：${subbingTask.origTeacher} 老師</div>
-              <div class="text-[10px] text-emerald-700 truncate">${subbingTask.reason || '公差排代'}</div>
+            <div class="h-full w-full rounded-lg border-2 border-emerald-500 bg-emerald-100/90 flex overflow-hidden shadow-2xs">
+              <div class="w-1/2 bg-emerald-200/70 border-r border-emerald-300 flex items-center justify-center px-1.5 truncate">
+                <span class="text-xs sm:text-sm font-black text-emerald-950 truncate">${cleanCourseName(subbingTask.subject) || '代課'}</span>
+                <span class="text-[9px] px-1 ml-1 rounded bg-emerald-300 text-emerald-950 font-black flex-shrink-0">${subbingTask.feeType === '公假代課' ? '公費代' : '自費代'}</span>
+              </div>
+              <div class="w-1/2 bg-white flex items-center justify-center px-1.5">
+                <span class="text-xs sm:text-sm font-bold text-emerald-900 truncate">${extractClassId(subbingTask.classPeriod)} (代:${subbingTask.origTeacher})</span>
+              </div>
             </div>
           `;
         } else if (absentTask) {
+          // 自己課被他人代
           tb += `
-            <div class="h-full w-full p-2.5 rounded-lg bg-amber-50 border-2 border-dashed border-amber-400 text-xs flex flex-col justify-between">
-              <div class="flex items-center justify-between"><span class="text-sm font-bold text-amber-900 line-through">${baseClass ? (baseClass.classId + ' ' + baseClass.subject) : '原排課'}</span><span class="text-[10px] px-1 bg-amber-200 text-amber-900 font-bold rounded">差假</span></div>
-              <div class="text-xs text-amber-900 font-bold truncate">由 ${absentTask.subTeacher} 代課</div>
-              <div class="text-[10px] text-amber-700 truncate">事由：${absentTask.reason}</div>
+            <div class="h-full w-full rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 flex items-center justify-between px-2.5 shadow-2xs">
+              <span class="text-xs font-bold text-amber-900 line-through truncate">${baseClass ? (baseClass.classId + ' ' + baseClass.subject) : '原排課'}</span>
+              <span class="text-xs font-bold text-amber-900 truncate ml-2">由 ${absentTask.subTeacher} 代</span>
             </div>
           `;
-        } else if (swapOut) {
+        } else if (swapOutInfo) {
+          // 調出課堂 (原課移至他處)
           tb += `
-            <div class="h-full w-full p-2 rounded-lg bg-slate-100 border border-slate-300 text-xs flex flex-col justify-between opacity-75">
-              <span class="text-xs font-bold text-slate-500 line-through">${swapOut.origClassSubject}</span>
-              <div class="text-[10px] text-indigo-700">已調至 ${swapOut.targetDate} 第${swapOut.targetPeriod}節</div>
+            <div class="h-full w-full rounded-lg border border-slate-300 bg-slate-100 flex items-center justify-between px-2.5 opacity-75 shadow-2xs">
+              <span class="text-xs font-bold text-slate-500 line-through truncate">${swapOutInfo.course}</span>
+              <span class="text-[11px] text-indigo-700 font-semibold truncate ml-1">移至 ${swapOutInfo.movedTo} (調:${swapOutInfo.partner})</span>
             </div>
           `;
-        } else if (swapIn) {
+        } else if (swapInInfo) {
+          // 調入課堂 (正名為「調: 教師姓名」，徹底移除「協同」)
           tb += `
-            <div class="h-full w-full p-2.5 rounded-lg bg-indigo-100 border-2 border-indigo-500 text-xs shadow-xs flex flex-col justify-between">
-              <span class="text-base font-black text-indigo-950 truncate">${swapIn.origClassSubject}</span>
-              <div class="text-xs text-indigo-900 font-bold">調入授課 (協同：${swapIn.targetTeacher})</div>
+            <div class="h-full w-full rounded-lg border-2 border-indigo-500 bg-indigo-100 flex items-center justify-between px-2.5 shadow-2xs">
+              <span class="text-xs sm:text-sm font-black text-indigo-950 truncate">${swapInInfo.course}</span>
+              <span class="text-xs font-bold text-indigo-900 truncate ml-2">調入 (調:${swapInInfo.partner})</span>
             </div>
           `;
         } else if (baseClass) {
-          // 僅課務組長(admin)在檢視教師課表時，才會看到 ⚡兼課 標記
+          // 常態排定課
           const isOverload = (roster[target]?.overloadPeriods || []).includes(periodKey);
           tb += `
-            <div class="h-full w-full p-2.5 rounded-lg border border-slate-200/80 bg-white hover:border-indigo-400 hover:shadow-xs transition flex flex-col justify-between">
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-base font-black text-slate-800 tracking-wide truncate">${baseClass.subject}</span>
-                ${(isAdmin && (isOverload || baseClass.isOvertime)) ? '<span class="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">⚡兼課</span>' : ''}
+            <div class="h-full w-full rounded-lg border border-slate-200/90 bg-white hover:border-indigo-400 hover:shadow-2xs transition flex overflow-hidden shadow-2xs">
+              <div class="w-1/2 bg-indigo-50/70 border-r border-slate-200 flex items-center justify-center px-2 truncate">
+                <span class="text-xs sm:text-sm font-black text-indigo-950 tracking-wide truncate">${baseClass.subject}</span>
+                ${(isAdmin && (isOverload || baseClass.isOvertime)) ? '<span class="inline-flex items-center px-1 py-0.2 ml-1 rounded text-[9px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 flex-shrink-0">⚡兼</span>' : ''}
               </div>
-              <div class="text-sm font-semibold text-slate-600">${baseClass.classId} 班</div>
+              <div class="w-1/2 bg-white flex items-center justify-center px-2">
+                <span class="text-xs sm:text-sm font-bold text-slate-700 truncate">${baseClass.classId} 班</span>
+              </div>
             </div>
           `;
         } else {
-          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-sm">—</div>`;
+          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
         }
       }
 
@@ -376,6 +544,7 @@ function renderScheduleGrid() {
   tbody.innerHTML = tb;
 }
 
+window.cleanCourseName = cleanCourseName;
 window.initAcademicWeek = initAcademicWeek;
 window.getWeekDates = getWeekDates;
 window.populateWeekSelect = populateWeekSelect;

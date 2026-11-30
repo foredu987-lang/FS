@@ -1,7 +1,7 @@
 /**
  * 雲林縣立飛沙國民中學 115學年度第1學期
  * 課務排代、調課與月結管理系統 - 主控與 RBAC 門禁模組 (js/app.js)
- * 核心：三層身分授權 (Guest / Teacher / Admin)、樣式防覆蓋保護、密碼重設與試算表拉取
+ * 升級：左側側邊欄導航聯動、身分切換與樣式狀態維護
  */
 
 const STORAGE_KEY_TASKS = 'feisha_tasks_115_1';
@@ -10,7 +10,6 @@ const STORAGE_KEY_CONFIG = 'feisha_config_115_1';
 const STORAGE_KEY_CUSTOM_ROSTER = 'feisha_teacher_roster_115_1';
 const SESSION_KEY_AUTH = 'feisha_current_session_115_1';
 
-// 全域身分狀態 (guest | teacher | admin)
 window.currentUser = {
   role: 'guest',
   teacherName: null
@@ -100,21 +99,18 @@ function applyRbacPermissions() {
   const viewModeWrapper = document.getElementById('scheduleViewModeWrapper');
 
   if (role === 'guest') {
-    // 訪客 (學生/家長)：嚴格隱藏模組 2~6
     if (navMod2) navMod2.classList.add('hidden');
     if (navMod3) navMod3.classList.add('hidden');
     if (navMod4) navMod4.classList.add('hidden');
     if (navMod5) navMod5.classList.add('hidden');
     if (navMod6) navMod6.classList.add('hidden');
 
-    // 關鍵個資防護：訪客模式下強制鎖定為班級課表，並隱藏教師課表切換開關
     if (viewModeWrapper) viewModeWrapper.classList.add('hidden');
     window.scheduleViewMode = 'class';
     if (typeof initScheduleTargetSelect === 'function') initScheduleTargetSelect();
 
     switchTab('module1');
   } else if (role === 'teacher') {
-    // 一般教師：開放模組 1 與 模組 3，開放視角切換
     if (navMod2) navMod2.classList.add('hidden');
     if (navMod3) navMod3.classList.remove('hidden');
     if (navMod4) navMod4.classList.add('hidden');
@@ -122,7 +118,6 @@ function applyRbacPermissions() {
     if (navMod6) navMod6.classList.add('hidden');
     if (viewModeWrapper) viewModeWrapper.classList.remove('hidden');
   } else if (role === 'admin') {
-    // 課務組長：全模組解鎖，開放視角切換
     if (navMod2) navMod2.classList.remove('hidden');
     if (navMod3) navMod3.classList.remove('hidden');
     if (navMod4) navMod4.classList.remove('hidden');
@@ -142,33 +137,41 @@ function renderAuthHeaderUi() {
 
   if (role === 'guest') {
     container.innerHTML = `
-      <button onclick="openLoginModal()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer">
+      <button onclick="openLoginModal()" class="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer">
         <span>🔑 身分登入</span>
       </button>
     `;
   } else if (role === 'teacher') {
     const name = window.currentUser.teacherName || '教師';
     container.innerHTML = `
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-bold text-indigo-300 bg-indigo-950/80 px-2.5 py-1 rounded-md border border-indigo-700/60 flex items-center gap-1">
-          👤 ${name} 老師
-        </span>
-        <button onclick="openChangePasswordModal()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 transition cursor-pointer">
-          🔑 改密碼
-        </button>
-        <button onclick="logout()" class="px-2.5 py-1 rounded-md bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-xs font-bold border border-rose-700/50 transition cursor-pointer">
-          🚪 登出
-        </button>
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-black text-indigo-300 flex items-center gap-1">
+            👤 ${name} 老師
+          </span>
+          <span class="text-[10px] bg-indigo-900/80 text-indigo-200 px-1.5 py-0.2 rounded border border-indigo-700/50">已登入</span>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button onclick="openChangePasswordModal()" class="py-1 px-2 text-center rounded-md bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white text-[11px] font-semibold transition cursor-pointer">
+            🔑 改密碼
+          </button>
+          <button onclick="logout()" class="py-1 px-2 text-center rounded-md bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-[11px] font-bold transition cursor-pointer">
+            🚪 登出
+          </button>
+        </div>
       </div>
     `;
   } else if (role === 'admin') {
     container.innerHTML = `
-      <div class="flex items-center gap-2">
-        <span class="text-xs font-bold text-emerald-300 bg-emerald-950/80 px-2.5 py-1 rounded-md border border-emerald-700/60 flex items-center gap-1">
-          👑 課務組長 (最高權限)
-        </span>
-        <button onclick="logout()" class="px-2.5 py-1 rounded-md bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-xs font-bold border border-rose-700/50 transition cursor-pointer">
-          🚪 登出
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-black text-emerald-300 flex items-center gap-1">
+            👑 課務組長
+          </span>
+          <span class="text-[10px] bg-emerald-900/80 text-emerald-200 px-1.5 py-0.2 rounded border border-emerald-700/50">最高權限</span>
+        </div>
+        <button onclick="logout()" class="w-full py-1 rounded-md bg-rose-900/60 hover:bg-rose-800 text-rose-200 text-xs font-bold transition cursor-pointer">
+          🚪 登出最高權限
         </button>
       </div>
     `;
@@ -176,42 +179,36 @@ function renderAuthHeaderUi() {
 }
 
 // ==========================================
-// 導航切換核心 (使用 classList 杜絕覆蓋 hidden)
+// 導航切換核心 (適配側邊欄按鈕垂直樣式)
 // ==========================================
 function switchTab(tabId) {
   const role = window.currentUser?.role || 'guest';
 
-  // 門禁防禦：禁止越權進入未開放分頁
   if (role === 'guest' && tabId !== 'module1') return;
   if (role === 'teacher' && tabId !== 'module1' && tabId !== 'module3') return;
 
-  // 1. 切換各區塊面板的顯隱
   document.querySelectorAll('.tab-content').forEach(p => p.classList.add('hidden'));
   const activePane = document.getElementById(tabId);
   if (activePane) activePane.classList.remove('hidden');
 
-  // 2. 切換頁籤按鈕樣式 (只修改顏色與粗細，絕不觸碰 hidden)
   document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.classList.remove('bg-indigo-600', 'text-white', 'font-bold');
-    btn.classList.add('text-slate-300', 'font-semibold');
+    btn.classList.remove('bg-indigo-600', 'text-white', 'font-bold', 'shadow-sm');
+    btn.classList.add('text-slate-300', 'font-semibold', 'hover:bg-slate-800', 'hover:text-white');
   });
 
   const activeBtn = document.getElementById(`tab-${tabId}`);
   if (activeBtn) {
-    activeBtn.classList.remove('text-slate-300', 'font-semibold');
-    activeBtn.classList.add('bg-indigo-600', 'text-white', 'font-bold');
+    activeBtn.classList.remove('text-slate-300', 'font-semibold', 'hover:bg-slate-800');
+    activeBtn.classList.add('bg-indigo-600', 'text-white', 'font-bold', 'shadow-sm');
   }
 
-  // 3. 模組重新繪製回呼
   if (tabId === 'module1' && typeof renderScheduleGrid === 'function') renderScheduleGrid();
   if (tabId === 'module2' && typeof renderTasksTable === 'function') renderTasksTable();
   if (tabId === 'module3' && typeof renderSwapsTable === 'function') renderSwapsTable();
   if (tabId === 'module5' && typeof renderReportTable === 'function') renderReportTable();
 }
 
-// ==========================================
 // 登入彈窗邏輯
-// ==========================================
 function openLoginModal() {
   const modal = document.getElementById('loginModal');
   if (modal) modal.classList.remove('hidden');
@@ -273,7 +270,6 @@ function handleTeacherLogin(e) {
     closeLoginModal();
     applyRbacPermissions();
 
-    // 登入後聚焦個人課表
     if (typeof setViewMode === 'function') setViewMode('teacher');
     const targetSel = document.getElementById('targetSelect');
     if (targetSel) {
@@ -281,11 +277,10 @@ function handleTeacherLogin(e) {
       if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
     }
 
-    // 自動為調課表單帶入申請人
     const origTeacherSelect = document.getElementById('swapOrigTeacher');
     if (origTeacherSelect) origTeacherSelect.value = tName;
 
-    alert(`👋 歡迎 ${tName} 老師登入！\n已自動為您切換至個人課表，並解鎖「模組 3：同仁自辦互調課」。`);
+    alert(`👋 歡迎 ${tName} 老師登入！\n已為您切換至個人課表，並解鎖「模組 3：同仁自辦互調課」。`);
   } else {
     alert('❌ 調課密碼不正確！\n預設密碼為 1234，若忘記密碼請洽課務組長重置。');
   }
@@ -324,9 +319,6 @@ function logout() {
   }
 }
 
-// ==========================================
-// 教師自主修改密碼彈窗
-// ==========================================
 function openChangePasswordModal() {
   const modal = document.getElementById('changePasswordModal');
   if (modal) modal.classList.remove('hidden');
@@ -466,7 +458,6 @@ function adminResetTeacherPassword(teacherName) {
   }
 }
 
-// 雲端拉取 (組長專屬)
 async function pullFromCloud() {
   const url = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
   if (!url || !url.startsWith('http') || !url.includes('/exec')) {

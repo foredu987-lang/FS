@@ -1,538 +1,963 @@
 /**
  * 雲林縣立飛沙國民中學 115學年度第1學期
- * 課務排代、調課與月結管理系統 - 排代作業台與衝堂檢核矩陣模組 (js/matrix.js)
- * 職責：全校 13 位教師空堂/忙碌矩陣、點擊空堂快速派代、4 重衝堂檢核精靈、當日人力池統計
+ * 課務排代、調課與月結管理系統 - 智慧排代與空堂作業矩陣引擎 (js/matrix.js)
+ * 
+ * 核心升級與視覺修正：
+ * 1. 矩陣排代狀態精準視覺化：
+ *    - 接代課教師該節次：亮綠底 【701代】(title 顯示完整代課資訊：代 阮建安 701社會)
+ *    - 請假被代教師該節次：橘黃底 【假(代)】(title 顯示完整請假資訊：請假由 施銘權 代課)
+ *    - 空堂：純白底 【空】(文字淡綠色)
+ *    - 常態課：灰底 【科目/班級】
+ *    - 調課：藍底 【調】
+ * 2. 模組 4 底部新增「📋 當週已排代課堂審計明細」：
+ *    - 自動篩選當週生效中之 tasks 紀錄
+ *    - 表列：請假教師、代課教師、代課日期節次、班級科目、假別、核准文號、事由、操作(撤銷)
+ * 3. 補齊控制台「受託代課教師」選單與「🔒 確認指派派代送出」按鈕
+ * 4. 點擊矩陣中任一格快速帶入請假課堂與候選人
  */
 
-// ==========================================
-// 1. 模組內部狀態變數
-// ==========================================
-let matrixSelectedDay = 1; // 預設檢視週一 (1:週一, 2:週二, 3:週三, 4:週四, 5:週五)
+window.matrixCurrentWeek = 1;
+
+// 備援預設名冊 (確保名冊資料永不為空)
+const MATRIX_FALLBACK_ROSTER = {
+  '阮建安': { title: '701導師', subject: '國文/數學' },
+  '吳靜瑜': { title: '專任教師', subject: '英語' },
+  '蔡明振': { title: '801導師', subject: '國文' },
+  '張碧菁': { title: '901導師', subject: '數學' },
+  '林㞽鋌': { title: '902導師', subject: '自然' },
+  '施銘權': { title: '教務組長', subject: '數學' },
+  '林秋霞': { title: '訓導組長', subject: '體育' },
+  '李貞慧': { title: '輔導主任', subject: '社會' },
+  '吳俊德': { title: '總務主任', subject: '生科/健體' },
+  '蔡芷儀': { title: '專任教師', subject: '藝術' },
+  '陳文鈴': { title: '專任教師', subject: '綜合/童軍' },
+  '蔡麗昭': { title: '教導主任', subject: '自然' },
+  '鄭宇涵': { title: '資源班導師', subject: '特教' }
+};
+
+// 獨立計算特定週次之日期清單
+function matrixGetWeekDates(weekNum) {
+  if (typeof window.getWeekDates === 'function') {
+    const res = window.getWeekDates(weekNum);
+    if (res && res.length === 5) return res;
+  }
+  const config = window.FEISHA_SYSTEM_CONFIG || { startDate: '2026-08-31T00:00:00' };
+  const semStart = new Date(config.startDate);
+  const monday = new Date(semStart);
+  monday.setDate(monday.getDate() + (weekNum - 1) * 7);
+
+  const weekDates = [];
+  for (let i = 0; i < 5; i++) {
+    const cur = new Date(monday);
+    cur.setDate(monday.getDate() + i);
+    const y = cur.getFullYear() - 1911;
+    const m = cur.getMonth() + 1;
+    const d = cur.getDate();
+    weekDates.push({ 
+      day: i + 1,
+      year: cur.getFullYear(),
+      month: m, 
+      date: d, 
+      fullRoc: `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`
+    });
+  }
+  return weekDates;
+}
+
+// 獨立字串清洗函式
+function matrixCleanCourseName(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/\(代.*?\)/g, '')
+    .replace(/\(調.*?\)/g, '')
+    .replace(/\(協同.*?\)/g, '')
+    .replace(/\(同班可調\)/g, '')
+    .replace(/\(⚠️.*?\)/g, '')
+    .replace(/空堂對調/g, '')
+    .trim();
+}
+
+// 獨立計算教師當日動態排課
+function matrixGetTeacherDynamicSlotsOnDate(tName, rocDateStr, dayOfWeek) {
+  if (typeof window.getTeacherDynamicSlotsOnDate === 'function') {
+    return window.getTeacherDynamicSlotsOnDate(tName, rocDateStr, dayOfWeek);
+  }
+
+  const matrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const allSwaps = window.appData?.swaps || [];
+  const allTasks = window.appData?.tasks || [];
+
+  const slots = {};
+  for (let p = 1; p <= 8; p++) slots[p] = null;
+  matrix.filter(c => c.teacher === tName && c.day === dayOfWeek).forEach(c => {
+    slots[c.period] = `${c.classId} ${c.subject}`;
+  });
+
+  allSwaps.forEach(s => {
+    if (s.status === '已作廢') return;
+    if (s.origTeacher === tName && String(s.origDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.origPeriod)] = null;
+    }
+    if (s.targetTeacher === tName && String(s.origDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.origPeriod)] = matrixCleanCourseName(s.origClassSubject);
+    }
+    if (s.targetTeacher === tName && String(s.targetDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.targetPeriod)] = null;
+    }
+    if (s.origTeacher === tName && String(s.targetDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.targetPeriod)] = matrixCleanCourseName(s.targetClassSubject);
+    }
+  });
+
+  allTasks.forEach(t => {
+    if (String(t.date).trim() !== String(rocDateStr).trim()) return;
+    const p = Number(t.period) || 1;
+    if (t.subTeacher === tName) {
+      slots[p] = `${t.classId} ${t.subject || '代課'}`;
+    } else if (t.origTeacher === tName) {
+      slots[p] = null;
+    }
+  });
+
+  return slots;
+}
 
 // ==========================================
-// 2. 初始化排代矩陣控制器
+// 初始化模組 4 控制項
 // ==========================================
-window.addEventListener('DOMContentLoaded', () => {
-  createQuickAssignModalDOM();
-  initMatrixDaySelector();
-  renderAssignmentMatrix();
-});
+function initMatrixModule() {
+  const weekSel = document.getElementById('matrixWeekSelect');
+  const teacherSel = document.getElementById('matrixLeaveTeacher');
+  if (!weekSel || !teacherSel) return;
 
-/**
- * 初始化矩陣上方的星期切換列
- */
-function initMatrixDaySelector() {
-  const container = document.getElementById('matrixDaySelector');
-  if (!container) return;
+  const curW = window.currentWeek || 1;
+  window.matrixCurrentWeek = curW;
 
+  // 1. 週次選單
+  weekSel.innerHTML = '';
+  for (let w = 1; w <= 21; w++) {
+    const dates = matrixGetWeekDates(w);
+    const label = dates.length ? `第 ${w} 週 (${dates[0].month}/${dates[0].date} ~ ${dates[4].month}/${dates[4].date})` : `第 ${w} 週`;
+    weekSel.add(new Option(label, w, false, w === curW));
+  }
+
+  // 2. 請假教師選單 (全校 13 位教師)
+  const roster = window.TEACHER_ROSTER || MATRIX_FALLBACK_ROSTER;
+  teacherSel.innerHTML = '';
+  Object.keys(roster).forEach(name => {
+    const t = roster[name];
+    teacherSel.add(new Option(`${name} (${t?.title || '教師'})`, name));
+  });
+
+  updateMatrixDayOptions();
+}
+
+// 切換週次
+function onMatrixWeekChange(v) {
+  window.matrixCurrentWeek = parseInt(v, 10);
+  updateMatrixDayOptions();
+}
+
+// 更新星期選單
+function updateMatrixDayOptions() {
+  const daySel = document.getElementById('matrixDaySelect');
+  if (!daySel) return;
+
+  const w = window.matrixCurrentWeek || 1;
+  const dates = matrixGetWeekDates(w);
   const dayNames = ['週一', '週二', '週三', '週四', '週五'];
-  let html = '';
 
-  dayNames.forEach((name, idx) => {
-    const dayNum = idx + 1;
-    const isActive = dayNum === matrixSelectedDay;
-    html += `
-      <button onclick="switchMatrixDay(${dayNum})" id="matrixDayBtn_${dayNum}" 
-        class="px-3.5 py-1.5 text-xs font-bold rounded-lg transition ${isActive ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
-        ${name}
-      </button>
+  daySel.innerHTML = '';
+  dates.forEach((d, idx) => {
+    const opt = new Option(`${dayNames[idx]} (${d.month}/${d.date})`, idx + 1);
+    opt.dataset.roc = d.fullRoc;
+    opt.dataset.year = d.year;
+    opt.dataset.month = d.month;
+    opt.dataset.date = d.date;
+    daySel.add(opt);
+  });
+
+  updateMatrixLeaveCourseOptions();
+  renderMatrixView();
+  renderMatrixWeeklyAuditTable();
+}
+
+// 根據選定之請假教師與日期，反查其當日排定課堂
+function updateMatrixLeaveCourseOptions() {
+  const teacherSel = document.getElementById('matrixLeaveTeacher');
+  const daySel = document.getElementById('matrixDaySelect');
+  const courseSel = document.getElementById('matrixLeaveCourse');
+  if (!teacherSel || !daySel || !courseSel) return;
+
+  const teacher = teacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const opt = daySel.selectedOptions[0];
+  const rocDateStr = opt ? opt.dataset.roc : '';
+
+  const dynamicSlots = matrixGetTeacherDynamicSlotsOnDate(teacher, rocDateStr, day);
+
+  courseSel.innerHTML = '';
+  let count = 0;
+  for (let p = 1; p <= 8; p++) {
+    const courseDesc = dynamicSlots[p];
+    if (courseDesc) {
+      count++;
+      const is8 = (p === 8);
+      const cleanDesc = matrixCleanCourseName(courseDesc);
+      const parts = cleanDesc.split(' ');
+      const classId = parts[0] || '班級';
+      const subject = parts.slice(1).join(' ') || '科目';
+      const text = `第 ${p} 節：${classId} 班 ${subject} ${is8 ? '[第八節]' : ''}`;
+      const val = `${p}|${classId}|${subject}`;
+      courseSel.add(new Option(text, val));
+    }
+  }
+
+  if (count === 0) {
+    courseSel.add(new Option('(該教師當日無排定課堂，請換日期或教師)', ''));
+  }
+
+  findAndRenderMatrixSubCandidates();
+}
+
+function onMatrixLeaveCourseChange() {
+  findAndRenderMatrixSubCandidates();
+}
+
+function setQuickMatrixReason(txt) {
+  const input = document.getElementById('matrixReason');
+  if (input) {
+    input.value = txt;
+    input.focus();
+  }
+}
+
+function updateMatrixSubTeacherSelect(candidates) {
+  const subTeacherSel = document.getElementById('matrixSubTeacher');
+  if (!subTeacherSel) return;
+
+  const currentVal = subTeacherSel.value;
+  subTeacherSel.innerHTML = '';
+
+  if (!candidates || candidates.length === 0) {
+    subTeacherSel.add(new Option('(該節次無完全空堂教師)', ''));
+    return;
+  }
+
+  candidates.forEach((c, idx) => {
+    const badgeTxt = c.badges.map(b => b.text).join(' ');
+    const optText = `${c.teacher} (${c.title}) - ${badgeTxt}`;
+    const opt = new Option(optText, c.teacher);
+    if (c.teacher === currentVal || (!currentVal && idx === 0)) {
+      opt.selected = true;
+    }
+    subTeacherSel.add(opt);
+  });
+}
+
+function onSelectMatrixCandidate(teacherName) {
+  const subTeacherSel = document.getElementById('matrixSubTeacher');
+  const submitBtn = document.getElementById('matrixSubmitBtn');
+  if (subTeacherSel) {
+    subTeacherSel.value = teacherName;
+    subTeacherSel.classList.add('ring-2', 'ring-emerald-500');
+    setTimeout(() => subTeacherSel.classList.remove('ring-2', 'ring-emerald-500'), 1500);
+  }
+
+  const panel = document.getElementById('matrixControlConsole');
+  if (panel) {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  if (submitBtn) {
+    submitBtn.classList.add('ring-4', 'ring-emerald-400', 'animate-pulse');
+    setTimeout(() => submitBtn.classList.remove('ring-4', 'ring-emerald-400', 'animate-pulse'), 2000);
+  }
+}
+
+function handleMatrixConsoleSubmit() {
+  const courseSel = document.getElementById('matrixLeaveCourse');
+  const subTeacherSel = document.getElementById('matrixSubTeacher');
+
+  if (!courseSel || !courseSel.value) {
+    alert('⚠️ 請先選取欲排代之課堂！');
+    return;
+  }
+
+  const subTeacher = subTeacherSel ? subTeacherSel.value.trim() : '';
+  if (!subTeacher) {
+    alert('⚠️ 請先選取受託代課教師！(可於上方選單選取，或直接點選下方推薦卡片)');
+    return;
+  }
+
+  dispatchSubstituteCandidate(subTeacher);
+}
+
+// ==========================================
+// 核心推薦運算：全校空堂候選人看板 (方案 A 全景彩色進度條)
+// ==========================================
+function findAndRenderMatrixSubCandidates() {
+  const teacherSel = document.getElementById('matrixLeaveTeacher');
+  const daySel = document.getElementById('matrixDaySelect');
+  const courseSel = document.getElementById('matrixLeaveCourse');
+  const listEl = document.getElementById('matrixSubCardsList');
+  const countHint = document.getElementById('matrixSubCountHint');
+  if (!teacherSel || !daySel || !courseSel || !listEl) return;
+
+  const courseVal = courseSel.value;
+  if (!courseVal) {
+    listEl.innerHTML = '<div class="col-span-full p-4 text-center text-slate-400 text-xs">請先選取請假教師與欲排代之課堂...</div>';
+    if (countHint) countHint.textContent = '';
+    updateMatrixSubTeacherSelect([]);
+    return;
+  }
+
+  const [origPeriodStr, origClassId, origSubject] = courseVal.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+  const origTeacher = teacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const rocDateStr = daySel.selectedOptions[0]?.dataset.roc || '';
+
+  const matrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const roster = window.TEACHER_ROSTER || MATRIX_FALLBACK_ROSTER;
+  const origTeacherSubject = roster[origTeacher]?.subject || '';
+
+  function calcMaxConsecutive(slots, extraPeriod) {
+    let maxC = 0, currC = 0;
+    for (let p = 1; p <= 8; p++) {
+      if (slots[p] !== null || p === extraPeriod) {
+        currC++;
+        if (currC > maxC) maxC = currC;
+      } else {
+        currC = 0;
+      }
+    }
+    return maxC;
+  }
+
+  const candidates = [];
+
+  Object.keys(roster).forEach(candTeacher => {
+    if (candTeacher === origTeacher) return; // 排除請假教師本人
+
+    const dynamicSlots = matrixGetTeacherDynamicSlotsOnDate(candTeacher, rocDateStr, day);
+    if (dynamicSlots[origPeriod] !== null) return; // 已有課或已接代課，排除！
+
+    const maxConsec = calcMaxConsecutive(dynamicSlots, origPeriod);
+
+    let score = 100;
+    const badges = [];
+
+    // 權重 1: 同領域學科
+    const candSubj = roster[candTeacher]?.subject || '';
+    if (candSubj && origTeacherSubject && (candSubj.includes(origTeacherSubject) || origTeacherSubject.includes(candSubj))) {
+      score += 50;
+      badges.push({ text: '同領域★', bg: 'bg-emerald-100 text-emerald-800' });
+    }
+
+    // 權重 2: 同班任課教師
+    const teachesSameClass = matrix.some(c => c.teacher === candTeacher && c.classId === origClassId);
+    if (teachesSameClass) {
+      score += 30;
+      badges.push({ text: `${origClassId}任課`, bg: 'bg-indigo-100 text-indigo-800' });
+    }
+
+    // 權重 3: 職務身分 (專任/導師/行政)
+    const candTitle = roster[candTeacher]?.title || '專任教師';
+    if (candTitle.includes('專任')) {
+      score += 20;
+      badges.push({ text: '專任', bg: 'bg-blue-100 text-blue-800' });
+    } else if (candTitle.includes('導師')) {
+      score += 10;
+      badges.push({ text: '導師', bg: 'bg-purple-100 text-purple-800' });
+    } else {
+      score += 5;
+      badges.push({ text: '行政', bg: 'bg-amber-100 text-amber-800' });
+    }
+
+    // 權重 4: 疲勞連堂懲罰
+    if (maxConsec >= 4) {
+      score -= 60;
+      badges.push({ text: '連4堂⚠️', bg: 'bg-rose-100 text-rose-800 font-bold' });
+    } else if (maxConsec === 3) {
+      score -= 30;
+      badges.push({ text: '連3堂⚠️', bg: 'bg-amber-100 text-amber-800 font-bold' });
+    } else {
+      badges.push({ text: '無連堂', bg: 'bg-teal-50 text-teal-800' });
+    }
+
+    candidates.push({
+      teacher: candTeacher,
+      title: candTitle,
+      score: score,
+      badges: badges,
+      maxConsec: maxConsec,
+      dynamicSlots: dynamicSlots,
+      targetSlot: origPeriod
+    });
+  });
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  updateMatrixSubTeacherSelect(candidates);
+
+  if (countHint) {
+    countHint.textContent = `(第 ${origPeriod} 節共 ${candidates.length} 位同仁為完全空堂)`;
+  }
+
+  if (candidates.length === 0) {
+    listEl.innerHTML = '<div class="col-span-full p-4 text-center text-amber-800 bg-amber-50 rounded-xl border border-amber-200 text-xs font-bold">⚠️ 該時段全校同仁皆有排課或已有代課行程，無可用空堂人選！請考慮調課或專案調配。</div>';
+    return;
+  }
+
+  let cardsHtml = '';
+  candidates.forEach(r => {
+    let miniBarHtml = '<div class="flex items-center gap-0.5 w-full justify-between pt-1 select-none">';
+
+    // 上午 1 ~ 4 節
+    miniBarHtml += '<div class="flex items-center gap-0.5">';
+    for (let p = 1; p <= 4; p++) {
+      const isTarget = (p === r.targetSlot);
+      const slotVal = r.dynamicSlots[p];
+      if (isTarget) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★擬派代時段">★代</div>`;
+      } else if (slotVal) {
+        const cName = slotVal.split(' ')[0] || '課';
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+      } else {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+      }
+    }
+    miniBarHtml += '</div>';
+
+    miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+    // 下午 5 ~ 7 節
+    miniBarHtml += '<div class="flex items-center gap-0.5">';
+    for (let p = 5; p <= 7; p++) {
+      const isTarget = (p === r.targetSlot);
+      const slotVal = r.dynamicSlots[p];
+      if (isTarget) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★擬派代時段">★代</div>`;
+      } else if (slotVal) {
+        const cName = slotVal.split(' ')[0] || '課';
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+      } else {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+      }
+    }
+    miniBarHtml += '</div>';
+
+    miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+    // 第 8 節
+    const isTarget8 = (r.targetSlot === 8);
+    const slotVal8 = r.dynamicSlots[8];
+    if (isTarget8) {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第8節：★擬派代時段">★8</div>`;
+    } else if (slotVal8) {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-purple-900 text-purple-100 font-bold text-[8px] flex items-center justify-center" title="第8節課輔">輔</div>`;
+    } else {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第8節：空堂">空</div>`;
+    }
+
+    miniBarHtml += '</div>';
+
+    const badgesHtml = r.badges.map(b => `<span class="text-[9px] px-1.5 py-0.2 rounded ${b.bg}">${b.text}</span>`).join(' ');
+
+    cardsHtml += `
+      <div class="bg-white p-3 rounded-xl border ${r.maxConsec >= 4 ? 'border-rose-200 bg-rose-50/20' : (r.maxConsec === 3 ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200')} shadow-2xs hover:border-emerald-400 transition space-y-1.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-black text-slate-900">${r.teacher} 老師</span>
+            <span class="text-[10px] text-slate-500">(${r.title})</span>
+          </div>
+          <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+            第 ${r.targetSlot} 節【空堂可代】
+          </span>
+        </div>
+
+        ${miniBarHtml}
+
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-1 flex-wrap">
+            ${badgesHtml}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="onSelectMatrixCandidate('${r.teacher}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold border border-indigo-200 transition cursor-pointer">
+              選擇帶入 ➔
+            </button>
+            <button type="button" onclick="dispatchSubstituteCandidate('${r.teacher}')" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-2xs transition cursor-pointer">
+              直接派代 ➔
+            </button>
+          </div>
+        </div>
+      </div>
     `;
   });
+
+  listEl.innerHTML = cardsHtml;
+}
+
+// 執行公假派代成單
+function dispatchSubstituteCandidate(subTeacher) {
+  const currentUser = window.currentUser || { role: 'guest' };
+  if (currentUser.role !== 'admin') {
+    alert('❌ 權限限制：此模組為【課務組長】專屬功能！請以課務組長身分登入後再進行公務派代。');
+    return;
+  }
+
+  const teacherSel = document.getElementById('matrixLeaveTeacher');
+  const daySel = document.getElementById('matrixDaySelect');
+  const courseSel = document.getElementById('matrixLeaveCourse');
+  const subTeacherSel = document.getElementById('matrixSubTeacher');
+  const feeType = document.getElementById('matrixFeeType')?.value || '公假代課';
+  const docNo = document.getElementById('matrixDocNo')?.value.trim() || '';
+  const reason = document.getElementById('matrixReason')?.value.trim() || '公差公假出席研習';
+
+  if (!courseSel || !courseSel.value) {
+    alert('⚠️ 請先選取欲排代之課堂！');
+    return;
+  }
+
+  const targetSubTeacher = (subTeacher || (subTeacherSel ? subTeacherSel.value : '')).trim();
+  if (!targetSubTeacher) {
+    alert('⚠️ 請先選取受託代課教師！(可於上方選單選取，或直接點選下方推薦卡片)');
+    return;
+  }
+
+  const [origPeriodStr, origClassId, origSubject] = courseSel.value.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+  const origTeacher = teacherSel.value;
+  const rocDate = daySel.selectedOptions[0]?.dataset.roc || '';
+  const day = parseInt(daySel.value, 10) || 1;
+
+  if (origTeacher === targetSubTeacher) {
+    alert('❌ 【排代邏輯錯誤】：請假教師與代課教師不能為同一人！');
+    return;
+  }
+
+  // 1. 防呆檢核：不可一人同一時段代兩班
+  const dynamicSlots = matrixGetTeacherDynamicSlotsOnDate(targetSubTeacher, rocDate, day);
+  if (dynamicSlots[origPeriod] !== null) {
+    alert(`❌ 【撞堂阻斷】：【${targetSubTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已經排有課堂或代課任務，無法再接派代！`);
+    return;
+  }
+
+  // 2. 檢核該課堂是否已排代
+  const allTasks = window.appData?.tasks || [];
+  const isAlreadyDelegated = allTasks.some(t => 
+    String(t.date).trim() === String(rocDate).trim() && 
+    Number(t.period) === origPeriod && 
+    t.origTeacher === origTeacher
+  );
+  if (isAlreadyDelegated) {
+    alert(`❌ 【課堂已排代】：【${origTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已經委託排代，不可重複派代！`);
+    return;
+  }
+
+  const confirmMsg = `📋 【確認以課務組長權限建立公務派代】\n\n` +
+    `• 請假教師：${origTeacher} 老師\n` +
+    `• 排代日期：${rocDate} 第 ${origPeriod} 節 (${origClassId} 班 ${origSubject})\n` +
+    `• 指派代課：${targetSubTeacher} 老師\n` +
+    `• 費用類別：${feeType} ($455)\n` +
+    `• 核准文號：${docNo || '(無)'}\n` +
+    `• 派記事由：${reason}\n\n` +
+    `請問確認建立此筆派代任務嗎？`;
+
+  if (!window.confirm(confirmMsg)) return;
+
+  const roster = window.TEACHER_ROSTER || MATRIX_FALLBACK_ROSTER;
+  const isPublicFee = (feeType === '公假代課' || feeType === '公差派代' || feeType === '身心調適假' || feeType === '喪假/婚假/產假');
+  const hourlyRate = isPublicFee ? 455 : 0;
+
+  // 建立標準 tasks 16 欄母表物件
+  const newTask = {
+    id: 'TASK_' + Date.now().toString(36).toUpperCase(),
+    semester: '115-1',
+    feeType: feeType,
+    subTeacher: targetSubTeacher,
+    subTitle: roster[targetSubTeacher]?.title || '專任教師',
+    docNo: docNo || '',
+    date: rocDate,
+    period: origPeriod,
+    classId: origClassId,
+    subject: origSubject,
+    hours: 1,
+    hourlyRate: hourlyRate,
+    homeroomFee: 0,
+    totalAmount: hourlyRate,
+    origTeacher: origTeacher,
+    reason: reason,
+    calendarStatus: '未同步',
+    classPeriod: `${origClassId}/${origPeriod}`
+  };
+
+  if (!window.appData) window.appData = { tasks: [] };
+  if (!Array.isArray(window.appData.tasks)) window.appData.tasks = [];
+  window.appData.tasks.unshift(newTask);
+
+  try {
+    localStorage.setItem('feisha_tasks_115_1', JSON.stringify(window.appData.tasks));
+  } catch (err) {}
+
+  // 即時更新全模組 (含矩陣圖與當週審計明細)
+  updateMatrixLeaveCourseOptions();
+  renderMatrixView();
+  renderMatrixWeeklyAuditTable();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+  if (typeof renderTasksTable === 'function') renderTasksTable();
+  if (typeof syncTaskToCloud === 'function') syncTaskToCloud(newTask);
+
+  alert(`✅ 公務派代指派成功！\n【${origTeacher} 老師】的 ${origClassId} 班 ${origSubject} 已由【${targetSubTeacher} 老師】接手。\n全校動態課表、矩陣圖與核銷總冊已同步更新！`);
+}
+
+// ==========================================
+// 全校 13 位教師每週空堂全景矩陣 (狀態高亮精準修復)
+// ==========================================
+function renderMatrixView() {
+  const container = document.getElementById('matrixGridContainer');
+  if (!container) return;
+
+  const w = window.matrixCurrentWeek || 1;
+  const dates = matrixGetWeekDates(w);
+  const roster = window.TEACHER_ROSTER || MATRIX_FALLBACK_ROSTER;
+  const baselineMatrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const allTasks = window.appData?.tasks || [];
+  const allSwaps = window.appData?.swaps || [];
+
+  const dayNames = ['週一', '週二', '週三', '週四', '週五'];
+
+  // 表頭渲染 (5 天 x 8 節 = 40 欄)
+  let html = `
+    <div class="overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-2xs">
+      <table class="w-full border-collapse text-center table-fixed text-xs select-none">
+        <thead>
+          <tr class="bg-slate-100 border-b border-slate-200">
+            <th class="py-2.5 px-2 w-28 border-r border-slate-200 font-black text-slate-700 bg-slate-200/80 sticky left-0 z-20">
+              教師編制 (13位)
+            </th>
+  `;
+
+  dates.forEach((d, dIdx) => {
+    const isOdd = (dIdx === 0 || dIdx === 2 || dIdx === 4);
+    html += `
+      <th colspan="8" class="py-1.5 px-1 border-r border-slate-200 font-bold ${isOdd ? 'bg-indigo-50/80 text-indigo-950' : 'bg-slate-100 text-slate-800'}">
+        <div class="text-xs font-black">${dayNames[dIdx]} (${d.month}/${d.date})</div>
+      </th>
+    `;
+  });
+
+  html += `
+            <th class="py-2 px-2 w-20 border-r border-slate-200 font-black text-slate-700 bg-slate-100">當週授課</th>
+            <th class="py-2 px-2 w-20 font-black text-emerald-800 bg-emerald-50">當週空堂</th>
+          </tr>
+          <tr class="bg-slate-50 border-b border-slate-200 text-[10px] text-slate-500 font-mono">
+            <th class="py-1 px-1 border-r border-slate-200 sticky left-0 bg-slate-50 z-20">節次 ➔</th>
+  `;
+
+  // 1 ~ 8 節次小標題
+  dates.forEach((d, dIdx) => {
+    for (let p = 1; p <= 8; p++) {
+      html += `<th class="py-1 px-0.5 border-r border-slate-200 font-bold ${p === 8 ? 'bg-purple-50/40 text-purple-900' : ''}">第${p}</th>`;
+    }
+  });
+
+  html += `
+            <th class="py-1 px-1 border-r border-slate-200 text-slate-400">總節數</th>
+            <th class="py-1 px-1 text-emerald-600 font-bold">總空堂</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+  `;
+
+  // 走訪全校 13 位教師
+  Object.keys(roster).forEach((tName) => {
+    const tInfo = roster[tName];
+    let weekTeachingCount = 0;
+    let weekFreeCount = 0;
+
+    html += `
+      <tr class="hover:bg-indigo-50/30 transition">
+        <td class="py-2 px-2 border-r border-slate-200 font-black text-slate-900 text-left sticky left-0 bg-white z-10 shadow-2xs whitespace-nowrap">
+          <div class="flex items-center justify-between">
+            <span class="text-xs">${tName}</span>
+            <span class="text-[9px] px-1 rounded bg-slate-100 text-slate-600 font-normal">
+              ${tInfo.title.includes('專任') ? '專任' : (tInfo.title.includes('導師') ? '導師' : '行政')}
+            </span>
+          </div>
+        </td>
+    `;
+
+    dates.forEach((d, dIdx) => {
+      const dayNum = dIdx + 1;
+      const rocDate = d.fullRoc;
+
+      for (let p = 1; p <= 8; p++) {
+        // 1. 檢核是否為代課任務 (代他人上課)
+        const subTask = allTasks.find(t => String(t.date).trim() === rocDate && Number(t.period) === p && t.subTeacher === tName);
+
+        // 2. 檢核是否為請假課堂 (自己課堂已派代)
+        const absentTask = allTasks.find(t => String(t.date).trim() === rocDate && Number(t.period) === p && t.origTeacher === tName);
+
+        // 3. 檢核互調課
+        const swapOut = allSwaps.find(s => s.status !== '已作廢' && String(s.origDate).trim() === rocDate && Number(s.origPeriod) === p && s.origTeacher === tName);
+        const swapIn = allSwaps.find(s => s.status !== '已作廢' && String(s.targetDate).trim() === rocDate && Number(s.targetPeriod) === p && s.origTeacher === tName);
+
+        // 4. 常態基準排課
+        const baseClass = baselineMatrix.find(b => b.teacher === tName && b.day === dayNum && b.period === p);
+
+        if (subTask) {
+          // 接代課教師：亮綠色底 + 標註【701代】
+          weekTeachingCount++;
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 bg-emerald-500 text-white font-black hover:ring-2 hover:ring-emerald-400 transition cursor-pointer text-center truncate shadow-2xs" title="【公費代課】由 ${tName} 代 ${subTask.origTeacher}（${subTask.classId} 班 ${subTask.subject}）">
+              <span class="inline-block text-[9px] leading-tight truncate max-w-[28px]">${subTask.classId}代</span>
+            </td>
+          `;
+        } else if (absentTask) {
+          // 請假被代課教師：橘黃色底 + 標註【假(代)】
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 bg-amber-400 text-amber-950 font-black hover:ring-2 hover:ring-amber-500 transition cursor-pointer text-center truncate shadow-2xs" title="【請假已排代】${tName} 原排定課已由 ${absentTask.subTeacher} 接手代課">
+              <span class="inline-block text-[9px] leading-tight truncate max-w-[28px]">假(代)</span>
+            </td>
+          `;
+        } else if (swapOut) {
+          // 調出課堂：灰底 + 標註【調出】
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 bg-slate-200 text-slate-500 font-bold hover:ring-1 hover:ring-indigo-300 transition cursor-pointer text-center truncate" title="【調出】原課已調移至 ${swapOut.targetDate} 第${swapOut.targetPeriod}節">
+              <span class="inline-block text-[9px] leading-tight truncate max-w-[28px]">調出</span>
+            </td>
+          `;
+        } else if (swapIn) {
+          // 調入課堂：藍底 + 標註【調入】
+          weekTeachingCount++;
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 bg-indigo-500 text-white font-black hover:ring-2 hover:ring-indigo-400 transition cursor-pointer text-center truncate shadow-2xs" title="【調入】此時段調入授課（原 ${swapIn.origClassSubject}）">
+              <span class="inline-block text-[9px] leading-tight truncate max-w-[28px]">調入</span>
+            </td>
+          `;
+        } else if (baseClass) {
+          // 常態排定課
+          weekTeachingCount++;
+          const is8 = (p === 8);
+          const bgClass = is8 ? "bg-purple-100/70 text-purple-900 border border-purple-200" : "bg-slate-100 text-slate-700";
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 ${bgClass} hover:ring-1 hover:ring-indigo-400 transition cursor-pointer text-center truncate" title="${tName} ${dayNames[dIdx]} 第${p}節：${baseClass.classId} 班 ${baseClass.subject}">
+              <span class="inline-block text-[9px] font-bold truncate max-w-[28px]">${baseClass.classId}</span>
+            </td>
+          `;
+        } else {
+          // 絕對空堂
+          weekFreeCount++;
+          html += `
+            <td onclick="onMatrixQuickPick('${tName}', ${dayNum}, ${p})" class="py-1 px-0.5 border-r border-slate-200/80 bg-white hover:bg-emerald-100 hover:ring-1 hover:ring-emerald-400 transition cursor-pointer text-center" title="點擊載入：${tName} ${dayNames[dIdx]} 第${p}節【空堂】">
+              <span class="inline-block text-[9px] font-mono text-emerald-600 font-bold">空</span>
+            </td>
+          `;
+        }
+      }
+    });
+
+    html += `
+        <td class="py-2 px-1 border-r border-slate-200 font-mono font-bold text-slate-700 bg-slate-50/60">${weekTeachingCount}</td>
+        <td class="py-2 px-1 font-mono font-black text-emerald-700 bg-emerald-50/40">${weekFreeCount}</td>
+      </tr>
+    `;
+  });
+
+  html += `
+        </tbody>
+      </table>
+    </div>
+  `;
 
   container.innerHTML = html;
 }
 
-/**
- * 切換排代矩陣檢視之星期 (週一至週五)
- */
-function switchMatrixDay(dayNum) {
-  matrixSelectedDay = dayNum;
+// ==========================================
+// 模組 4 底部：當週已排代課堂審計清冊 (直通 tasks 總母表)
+// ==========================================
+function renderMatrixWeeklyAuditTable() {
+  const tbody = document.getElementById('matrixWeeklyTasksTbody');
+  const countBadge = document.getElementById('matrixWeeklyTasksCount');
+  const emptyHint = document.getElementById('matrixWeeklyTasksEmpty');
+  if (!tbody) return;
 
-  // 更新按鈕樣式
-  for (let i = 1; i <= 5; i++) {
-    const btn = document.getElementById(`matrixDayBtn_${i}`);
-    if (btn) {
-      if (i === dayNum) {
-        btn.className = "px-3.5 py-1.5 text-xs font-bold rounded-lg transition bg-indigo-600 text-white shadow-xs";
-      } else {
-        btn.className = "px-3.5 py-1.5 text-xs font-bold rounded-lg transition bg-slate-100 text-slate-600 hover:bg-slate-200";
+  const w = window.matrixCurrentWeek || 1;
+  const dates = matrixGetWeekDates(w);
+  const weekRocDates = dates.map(d => String(d.fullRoc).trim());
+
+  const allTasks = window.appData?.tasks || [];
+  // 過濾屬於本週五個工作天內的排代資料
+  const weekTasks = allTasks.filter(t => weekRocDates.includes(String(t.date).trim()));
+
+  if (countBadge) countBadge.textContent = `${weekTasks.length} 筆`;
+
+  if (weekTasks.length === 0) {
+    tbody.innerHTML = '';
+    if (emptyHint) emptyHint.classList.remove('hidden');
+    return;
+  }
+
+  if (emptyHint) emptyHint.classList.add('hidden');
+
+  let html = '';
+  weekTasks.forEach((t) => {
+    html += `
+      <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
+        <td class="py-2.5 px-3 font-bold text-amber-900 bg-amber-50/30">
+          ${t.origTeacher || '無'}
+        </td>
+        <td class="py-2.5 px-3 font-black text-emerald-800 bg-emerald-50/30">
+          ${t.subTeacher}
+        </td>
+        <td class="py-2.5 px-3 font-mono font-semibold">
+          ${t.date} 第${t.period}節
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
+            ${t.classId} 班 ${t.subject}
+          </span>
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${t.feeType.includes('公') ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-700'}">
+            ${t.feeType} ($${t.hourlyRate})
+          </span>
+        </td>
+        <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+          ${t.docNo || '無'}
+        </td>
+        <td class="py-2.5 px-3 text-slate-600 max-w-[160px] truncate" title="${t.reason || ''}">
+          ${t.reason || '無'}
+        </td>
+        <td class="py-2.5 px-3 text-center">
+          <button onclick="handleCancelMatrixTask('${t.id}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
+            撤銷
+          </button>
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+// 撤銷排代任務
+function handleCancelMatrixTask(taskId) {
+  const currentUser = window.currentUser || { role: 'guest' };
+  if (currentUser.role !== 'admin') {
+    alert('❌ 權限限制：此功能僅限課務組長執行！');
+    return;
+  }
+
+  const allTasks = window.appData?.tasks || [];
+  const targetTask = allTasks.find(t => t.id === taskId);
+  if (!targetTask) return;
+
+  if (!window.confirm(`確定要以課務組長權限撤銷【${targetTask.origTeacher}】由【${targetTask.subTeacher}】代課的這筆排代嗎？`)) {
+    return;
+  }
+
+  const idx = allTasks.findIndex(t => t.id === taskId);
+  if (idx > -1) {
+    allTasks.splice(idx, 1);
+  }
+
+  try {
+    localStorage.setItem('feisha_tasks_115_1', JSON.stringify(allTasks));
+  } catch (err) {}
+
+  updateMatrixLeaveCourseOptions();
+  renderMatrixView();
+  renderMatrixWeeklyAuditTable();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+  if (typeof renderTasksTable === 'function') renderTasksTable();
+
+  alert('✅ 該筆排代已成功撤銷，課表矩陣已立即還原！');
+}
+
+// 點擊矩陣中任一儲存格，直接將教師、日期、節次載入至上方排代面板
+function onMatrixQuickPick(tName, dayNum, period) {
+  const teacherSel = document.getElementById('matrixLeaveTeacher');
+  const daySel = document.getElementById('matrixDaySelect');
+  if (!teacherSel || !daySel) return;
+
+  teacherSel.value = tName;
+  daySel.value = dayNum;
+  updateMatrixLeaveCourseOptions();
+
+  const courseSel = document.getElementById('matrixLeaveCourse');
+  if (courseSel && courseSel.options.length > 0) {
+    for (let i = 0; i < courseSel.options.length; i++) {
+      if (courseSel.options[i].value.startsWith(`${period}|`)) {
+        courseSel.selectedIndex = i;
+        break;
       }
     }
   }
 
-  renderAssignmentMatrix();
+  findAndRenderMatrixSubCandidates();
+
+  const panel = document.getElementById('matrixControlConsole');
+  if (panel) {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    panel.classList.add('ring-2', 'ring-indigo-500');
+    setTimeout(() => panel.classList.remove('ring-2', 'ring-indigo-500'), 1200);
+  }
 }
 
 // ==========================================
-// 3. 核心狀態判定引擎 (判定教師在該節之真實狀態)
+// 多重自動初始化保證 (Auto-Initialization Guarantee)
 // ==========================================
-
-/**
- * 計算指定教師在指定日期與節次的排課狀態
- * @returns {Object} 狀態物件 { type: 'FREE'|'BUSY'|'LEAVE'|'SUBBING'|'SWAPPED', desc: string, detail: Object }
- */
-function getTeacherPeriodStatus(teacherName, dayIdx, periodNum, rocDateStr) {
-  const baselineMatrix = window.BASELINE_SCHEDULE_MATRIX || [];
-  const tasks = window.appData?.tasks || [];
-  const swaps = window.appData?.swaps || [];
-
-  // 1. 檢索是否有請假紀錄 (該師是被代課人)
-  const leaveTask = tasks.find(t => 
-    String(t.date).trim() === rocDateStr &&
-    t.origTeacher === teacherName &&
-    (Number(t.period) === periodNum || String(t.classPeriod).includes(`第${periodNum}節`) || String(t.classPeriod).endsWith(`/${periodNum}`))
-  );
-  if (leaveTask) {
-    return {
-      type: 'LEAVE',
-      desc: `請假待代 (${leaveTask.reason})`,
-      badgeClass: 'bg-rose-100 text-rose-800 border-rose-300 font-bold',
-      detail: leaveTask
-    };
+function autoBootstrapMatrix() {
+  const weekSel = document.getElementById('matrixWeekSelect');
+  if (weekSel && weekSel.options.length === 0) {
+    initMatrixModule();
   }
-
-  // 2. 檢索是否已被指派為代課人
-  const subTask = tasks.find(t => 
-    String(t.date).trim() === rocDateStr &&
-    t.subTeacher === teacherName &&
-    (Number(t.period) === periodNum || String(t.classPeriod).includes(`第${periodNum}節`) || String(t.classPeriod).endsWith(`/${periodNum}`))
-  );
-  if (subTask) {
-    return {
-      type: 'SUBBING',
-      desc: `代課：${subTask.classPeriod} (${subTask.subject || '課程'})`,
-      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
-      detail: subTask
-    };
-  }
-
-  // 3. 檢索是否有互調課紀錄
-  const swapRecord = swaps.find(s => 
-    (String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === periodNum && (s.origTeacher === teacherName || s.targetTeacher === teacherName)) ||
-    (String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === periodNum && (s.origTeacher === teacherName || s.targetTeacher === teacherName))
-  );
-  if (swapRecord) {
-    return {
-      type: 'SWAPPED',
-      desc: `調課：${swapRecord.origTeacher} ⇄ ${swapRecord.targetTeacher}`,
-      badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-300 font-bold',
-      detail: swapRecord
-    };
-  }
-
-  // 4. 檢索常態課表底冊 (是否有課)
-  const baseClass = baselineMatrix.find(b => 
-    b.teacher === teacherName && b.day === dayIdx && b.period === periodNum
-  );
-  if (baseClass) {
-    return {
-      type: 'BUSY',
-      desc: `${baseClass.classId} ${baseClass.subject}`,
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-      detail: baseClass
-    };
-  }
-
-  // 5. 若皆無上述紀錄，則判定為「空堂 (可供派代)」
-  return {
-    type: 'FREE',
-    desc: '空堂 (可派代)',
-    badgeClass: 'bg-emerald-50/70 text-emerald-700 border-dashed border-emerald-300 hover:bg-emerald-100 cursor-pointer font-bold',
-    detail: null
-  };
 }
 
-// ==========================================
-// 4. 全校排代矩陣表格渲染引擎
-// ==========================================
-function renderAssignmentMatrix() {
-  const thead = document.getElementById('matrixThead');
-  const tbody = document.getElementById('matrixTbody');
-  const statPool = document.getElementById('matrixStatPool');
-  if (!tbody) return;
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', autoBootstrapMatrix);
+} else {
+  setTimeout(autoBootstrapMatrix, 50);
+}
 
-  const roster = window.TEACHER_ROSTER || {};
-  const periods = window.FEISHA_PERIODS || [];
-  const weekDates = typeof getWeekDates === 'function' ? getWeekDates(currentWeek) : [];
-  const selectedDateInfo = weekDates[matrixSelectedDay - 1] || { month: 10, date: 21, fullRoc: '1151021' };
-  const rocDateStr = selectedDateInfo.fullRoc;
+window.addEventListener('load', autoBootstrapMatrix);
 
-  // 更新矩陣標題列
-  const titleDateEl = document.getElementById('matrixTargetDateTitle');
-  if (titleDateEl) {
-    titleDateEl.textContent = `第 ${currentWeek} 週 · 民國 ${rocDateStr} (週${['一','二','三','四','五'][matrixSelectedDay - 1]}) 全校作息排代盤點`;
+document.addEventListener('click', function(e) {
+  if (e.target.closest('#tab-module4')) {
+    setTimeout(initMatrixModule, 30);
   }
+});
 
-  // 1. 渲染表頭 (節次 1 ~ 8)
-  if (thead) {
-    let thHtml = `
-      <tr>
-        <th class="py-2.5 px-3 border border-slate-200 bg-slate-50 text-left w-36 font-bold text-slate-700">教師姓名 (職稱)</th>
-    `;
-    periods.forEach(p => {
-      thHtml += `
-        <th class="py-2 px-1 border border-slate-200 bg-slate-50 text-center font-bold text-slate-700 text-xs">
-          <div>${p.name}</div>
-          <div class="text-[10px] text-slate-400 font-mono">${p.startTime}</div>
-        </th>
-      `;
+window.addEventListener('DOMContentLoaded', function() {
+  const mod4El = document.getElementById('module4');
+  if (mod4El && window.MutationObserver) {
+    const observer = new MutationObserver(function(mutations) {
+      mutations.forEach(function(m) {
+        if (m.attributeName === 'class' && !mod4El.classList.contains('hidden')) {
+          initMatrixModule();
+        }
+      });
     });
-    thHtml += `</tr>`;
-    thead.innerHTML = thHtml;
+    observer.observe(mod4El, { attributes: true });
   }
+});
 
-  // 2. 統計數據計數器
-  let countFreeTotal = 0;
-  let countLeaveTotal = 0;
-  let countSubbedTotal = 0;
-
-  // 3. 渲染教師矩陣列
-  let tbodyHtml = '';
-  Object.keys(roster).forEach(teacherName => {
-    const tConfig = roster[teacherName];
-    tbodyHtml += `
-      <tr class="hover:bg-slate-50/70 transition border-b border-slate-200 text-xs">
-        <td class="py-2 px-3 border-r border-slate-200 bg-slate-50/40 font-semibold text-slate-800">
-          <div class="flex items-center justify-between">
-            <span class="font-bold">${teacherName}</span>
-            <span class="text-[10px] px-1.5 py-0.2 bg-slate-200 text-slate-600 rounded">${tConfig.title}</span>
-          </div>
-        </td>
-    `;
-
-    periods.forEach(p => {
-      const status = getTeacherPeriodStatus(teacherName, matrixSelectedDay, p.period, rocDateStr);
-
-      if (status.type === 'FREE') countFreeTotal++;
-      if (status.type === 'LEAVE') countLeaveTotal++;
-      if (status.type === 'SUBBING') countSubbedTotal++;
-
-      const isFree = status.type === 'FREE';
-
-      tbodyHtml += `
-        <td class="p-1 border-r border-slate-200 text-center align-middle h-14">
-          <div onclick="${isFree ? `handleMatrixCellClick('${teacherName}', ${matrixSelectedDay}, ${p.period}, '${rocDateStr}')` : ''}"
-               class="h-full w-full rounded-md border flex flex-col items-center justify-center p-1 transition ${status.badgeClass}"
-               title="${teacherName} - ${p.name}：${status.desc}">
-            <span class="text-[11px] leading-tight select-none">${status.desc}</span>
-            ${isFree ? '<span class="text-[9px] text-emerald-600 mt-0.5 opacity-70">點擊派代 ＋</span>' : ''}
-          </div>
-        </td>
-      `;
-    });
-
-    tbodyHtml += `</tr>`;
-  });
-
-  tbody.innerHTML = tbodyHtml;
-
-  // 4. 更新即時人力池統計卡
-  if (statPool) {
-    statPool.innerHTML = `
-      <div class="flex flex-wrap items-center gap-4 text-xs">
-        <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-          <span class="text-slate-600 font-semibold">全校當日可調用空堂節次：</span>
-          <span class="font-bold text-emerald-700 font-mono text-sm">${countFreeTotal} 節次</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-          <span class="text-slate-600 font-semibold">請假缺課節數：</span>
-          <span class="font-bold text-rose-700 font-mono text-sm">${countLeaveTotal} 節</span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
-          <span class="text-slate-600 font-semibold">已派代支援節數：</span>
-          <span class="font-bold text-indigo-700 font-mono text-sm">${countSubbedTotal} 節</span>
-        </div>
-      </div>
-    `;
-  }
-}
-
-// ==========================================
-// 5. 點擊空堂一鍵直通派代與權限檢核
-// ==========================================
-function handleMatrixCellClick(teacherName, dayIdx, periodNum, rocDateStr) {
-  // 檢查是否具備課務組長權限 (若無則觸發 PIN 碼解鎖)
-  if (typeof requireAdmin === 'function') {
-    requireAdmin(() => {
-      openQuickAssignModal(teacherName, dayIdx, periodNum, rocDateStr);
-    });
-  } else {
-    openQuickAssignModal(teacherName, dayIdx, periodNum, rocDateStr);
-  }
-}
-
-/**
- * 開啟快速派代彈窗，預填空堂教師資料
- */
-function openQuickAssignModal(teacherName, dayIdx, periodNum, rocDateStr) {
-  const modal = document.getElementById('quickAssignModal');
-  if (!modal) return;
-
-  const dayNames = ['', '週一', '週二', '週三', '週四', '週五'];
-
-  document.getElementById('qaSubTeacher').value = teacherName;
-  document.getElementById('qaDate').value = rocDateStr;
-  document.getElementById('qaPeriod').value = periodNum;
-  document.getElementById('qaTimeHint').textContent = `${rocDateStr} (${dayNames[dayIdx]}) 第 ${periodNum} 節`;
-
-  // 清空衝突警告標籤
-  const alertBox = document.getElementById('qaConflictAlert');
-  if (alertBox) alertBox.classList.add('hidden');
-
-  modal.classList.remove('hidden');
-}
-
-function closeQuickAssignModal() {
-  const modal = document.getElementById('quickAssignModal');
-  if (modal) modal.classList.add('hidden');
-}
-
-// ==========================================
-// 6. 智慧衝堂檢核精靈 (4 重交叉防護)
-// ==========================================
-
-/**
- * 檢查指定教師在指定日期與節次是否有衝堂
- * @returns {Object} { hasConflict: boolean, reason: string }
- */
-function checkTeacherConflict(teacherName, rocDateStr, periodNum, excludeTaskId = null) {
-  const dayIdx = typeof getRocDayOfWeek === 'function' ? getRocDayOfWeek(rocDateStr) : 1;
-  const baselineMatrix = window.BASELINE_SCHEDULE_MATRIX || [];
-  const tasks = window.appData?.tasks || [];
-  const swaps = window.appData?.swaps || [];
-
-  // 1. 檢核常態課表是否有課
-  const baseClass = baselineMatrix.find(b => 
-    b.teacher === teacherName && b.day === dayIdx && b.period === periodNum
-  );
-  if (baseClass) {
-    return {
-      hasConflict: true,
-      reason: `${teacherName} 老師在該時段已有常態課堂【${baseClass.classId} 班 ${baseClass.subject}】，無法重複排課！`
-    };
-  }
-
-  // 2. 檢核是否已代其他課
-  const existingSub = tasks.find(t => 
-    t.id !== excludeTaskId &&
-    String(t.date).trim() === rocDateStr &&
-    t.subTeacher === teacherName &&
-    (Number(t.period) === periodNum || String(t.classPeriod).includes(`第${periodNum}節`) || String(t.classPeriod).endsWith(`/${periodNum}`))
-  );
-  if (existingSub) {
-    return {
-      hasConflict: true,
-      reason: `${teacherName} 老師在該節已受指派代課【${existingSub.classPeriod} (代 ${existingSub.origTeacher})】，衝堂！`
-    };
-  }
-
-  // 3. 檢核該師在該節是否已登記請假
-  const isOnLeave = tasks.find(t => 
-    String(t.date).trim() === rocDateStr &&
-    t.origTeacher === teacherName &&
-    (Number(t.period) === periodNum || String(t.classPeriod).includes(`第${periodNum}節`) || String(t.classPeriod).endsWith(`/${periodNum}`))
-  );
-  if (isOnLeave) {
-    return {
-      hasConflict: true,
-      reason: `${teacherName} 老師在該時段已申請請假公差 (${isOnLeave.reason})，不可派代！`
-    };
-  }
-
-  // 4. 檢核互調課衝突
-  const swapCollision = swaps.find(s => 
-    (String(s.origDate).trim() === rocDateStr && Number(s.origPeriod) === periodNum && (s.origTeacher === teacherName || s.targetTeacher === teacherName)) ||
-    (String(s.targetDate).trim() === rocDateStr && Number(s.targetPeriod) === periodNum && (s.origTeacher === teacherName || s.targetTeacher === teacherName))
-  );
-  if (swapCollision) {
-    return {
-      hasConflict: true,
-      reason: `${teacherName} 老師在該節有已生效的調課行程 (${swapCollision.origTeacher} ⇄ ${swapCollision.targetTeacher})！`
-    };
-  }
-
-  return { hasConflict: false, reason: '' };
-}
-
-/**
- * 處理快速派代表單送出
- */
-function handleQuickAssignSubmit(event) {
-  event.preventDefault();
-
-  const subTeacher = document.getElementById('qaSubTeacher').value;
-  const origTeacher = document.getElementById('qaOrigTeacher').value;
-  const rocDateStr = document.getElementById('qaDate').value.trim().replace(/[^0-9]/g, '');
-  const periodNum = parseInt(document.getElementById('qaPeriod').value, 10);
-  const targetClass = document.getElementById('qaClass').value;
-  const subjectName = document.getElementById('qaSubject').value.trim() || '課程';
-  const taskType = document.getElementById('qaType').value;
-  const reason = document.getElementById('qaReason').value.trim() || '公差排代';
-
-  // --- 衝堂檢核攔截 ---
-  const conflictCheck = checkTeacherConflict(subTeacher, rocDateStr, periodNum);
-  if (conflictCheck.hasConflict) {
-    const alertBox = document.getElementById('qaConflictAlert');
-    if (alertBox) {
-      alertBox.textContent = `🚫 衝堂攔截：${conflictCheck.reason}`;
-      alertBox.classList.remove('hidden');
-    }
-    if (typeof showToast === 'function') {
-      showToast(conflictCheck.reason, 'error', 4500);
-    }
-    return;
-  }
-
-  // 封裝排代物件
-  const formattedCp = `${targetClass} 第${periodNum}節`;
-  const roster = window.TEACHER_ROSTER || {};
-  const subTitle = roster[subTeacher] ? roster[subTeacher].title : '專任教師';
-
-  const newTask = {
-    id: 'task_' + Date.now(),
-    type: taskType,
-    subTeacher: subTeacher,
-    subTitle: subTitle,
-    docNo: rocDateStr,
-    date: rocDateStr,
-    periods: 1,
-    hourlyRate: 455,
-    homeroomFee: 0,
-    origTeacher: origTeacher,
-    reason: reason,
-    classPeriod: formattedCp,
-    period: periodNum,
-    subject: subjectName
-  };
-
-  if (!window.appData.tasks) window.appData.tasks = [];
-  window.appData.tasks.push(newTask);
-
-  if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
-
-  // 刷新所有相依介面
-  renderAssignmentMatrix();
-  if (typeof renderTasksTable === 'function') renderTasksTable();
-  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
-  if (typeof renderReportTable === 'function') renderReportTable();
-
-  closeQuickAssignModal();
-
-  if (typeof showToast === 'function') {
-    showToast(`✅ 派代成功！已安排 ${subTeacher} 老師支援 ${formattedCp} (${subjectName})。`, 'success');
-  }
-
-  if (window.appData.config.apiUrl && typeof pushToCloud === 'function') {
-    pushToCloud();
-  }
-}
-
-// ==========================================
-// 7. 注入快速派代彈窗 DOM 結構
-// ==========================================
-function createQuickAssignModalDOM() {
-  if (document.getElementById('quickAssignModal')) return;
-
-  const roster = window.TEACHER_ROSTER || {};
-  let teacherOptions = '';
-  Object.keys(roster).forEach(name => {
-    teacherOptions += `<option value="${name}">${name} (${roster[name].title})</option>`;
-  });
-
-  const modalHtml = `
-    <div id="quickAssignModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-      <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200">
-        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div class="flex items-center gap-2">
-            <span class="text-xl">⚡</span>
-            <h3 class="text-base font-bold text-slate-800">快速指派代課 (作業矩陣)</h3>
-          </div>
-          <button onclick="closeQuickAssignModal()" class="text-slate-400 hover:text-slate-600 text-lg font-bold leading-none">&times;</button>
-        </div>
-
-        <form id="quickAssignForm" onsubmit="handleQuickAssignSubmit(event)" class="space-y-3 text-xs">
-          <!-- 衝堂紅色警示框 -->
-          <div id="qaConflictAlert" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 font-bold leading-relaxed"></div>
-
-          <!-- 時段提示列 -->
-          <div class="p-2.5 rounded-lg bg-indigo-50/60 border border-indigo-200 text-indigo-900 flex justify-between items-center font-bold">
-            <span>指定時段：<span id="qaTimeHint" class="font-mono text-indigo-700">—</span></span>
-            <span class="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">空堂可派代</span>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">受派代課教師</label>
-              <input type="text" id="qaSubTeacher" class="w-full border border-slate-300 rounded-lg p-2 font-bold bg-slate-100 text-slate-800" readonly>
-            </div>
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">被代課教師 (請假同仁)</label>
-              <select id="qaOrigTeacher" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800">
-                ${teacherOptions}
-              </select>
-            </div>
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">授課班級</label>
-              <select id="qaClass" class="w-full border border-slate-300 rounded-lg p-2 font-bold text-slate-800">
-                <option value="701">701 班</option>
-                <option value="801">801 班</option>
-                <option value="901">901 班</option>
-                <option value="902">902 班</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">授課科目</label>
-              <input type="text" id="qaSubject" placeholder="例：國文、數學、理化" class="w-full border border-slate-300 rounded-lg p-2 font-semibold" required>
-            </div>
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">假別種類</label>
-              <select id="qaType" class="w-full border border-slate-300 rounded-lg p-2 font-semibold">
-                <option value="公假">公假 (公費排代)</option>
-                <option value="公(研習)">公(研習)</option>
-                <option value="身心調適假">身心調適假</option>
-                <option value="事假">事假 (自費)</option>
-                <option value="病假">病假 (自費)</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-slate-600 font-semibold mb-1">每節鐘點費標準</label>
-              <input type="text" value="$455 元 (公費)" class="w-full border border-slate-300 rounded-lg p-2 font-mono bg-slate-100 text-slate-600" readonly>
-            </div>
-          </div>
-
-          <div>
-            <label class="block text-slate-600 font-semibold mb-1">公差事由</label>
-            <input type="text" id="qaReason" placeholder="例：全縣教學專業社群研習實施計畫" class="w-full border border-slate-300 rounded-lg p-2" required>
-          </div>
-
-          <!-- 隱藏欄位 -->
-          <input type="hidden" id="qaDate">
-          <input type="hidden" id="qaPeriod">
-
-          <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onclick="closeQuickAssignModal()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">取消</button>
-            <button type="submit" class="px-5 py-2 text-xs font-bold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm transition">
-              確認派代並防衝堂檢核
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
-  document.body.insertAdjacentHTML('beforeend', modalHtml);
-}
-
-// ==========================================
-// 8. 匯出至全域視窗物件
-// ==========================================
-window.switchMatrixDay = switchMatrixDay;
-window.renderAssignmentMatrix = renderAssignmentMatrix;
-window.getTeacherPeriodStatus = getTeacherPeriodStatus;
-window.checkTeacherConflict = checkTeacherConflict;
-window.handleMatrixCellClick = handleMatrixCellClick;
-window.openQuickAssignModal = openQuickAssignModal;
-window.closeQuickAssignModal = closeQuickAssignModal;
-window.handleQuickAssignSubmit = handleQuickAssignSubmit;
+// 註冊至全域 window
+window.initMatrixModule = initMatrixModule;
+window.onMatrixWeekChange = onMatrixWeekChange;
+window.updateMatrixDayOptions = updateMatrixDayOptions;
+window.updateMatrixLeaveCourseOptions = updateMatrixLeaveCourseOptions;
+window.onMatrixLeaveCourseChange = onMatrixLeaveCourseChange;
+window.setQuickMatrixReason = setQuickMatrixReason;
+window.findAndRenderMatrixSubCandidates = findAndRenderMatrixSubCandidates;
+window.updateMatrixSubTeacherSelect = updateMatrixSubTeacherSelect;
+window.onSelectMatrixCandidate = onSelectMatrixCandidate;
+window.handleMatrixConsoleSubmit = handleMatrixConsoleSubmit;
+window.dispatchSubstituteCandidate = dispatchSubstituteCandidate;
+window.renderMatrixView = renderMatrixView;
+window.renderMatrixWeeklyAuditTable = renderMatrixWeeklyAuditTable;
+window.handleCancelMatrixTask = handleCancelMatrixTask;
+window.onMatrixQuickPick = onMatrixQuickPick;

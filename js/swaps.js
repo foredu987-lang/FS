@@ -1,42 +1,745 @@
 /**
  * 雲林縣立飛沙國民中學 115學年度第1學期
- * 課務排代、調課與月結管理系統 - 同仁自辦調課模組 (js/swaps.js)
- * 升級功能：
- * 1. 申請人單方密碼驗證 (預設 1234)
- * 2. 教師自辦修改調課密碼 (直接同步至試算表)
+ * 課務排代、調課與月結管理系統 - 同仁自辦調代課核心引擎 (js/swaps.js)
+ * 
+ * 整合兩大功能模組：
+ * 1. 方案一：同仁互調課 (Swap)
+ *    - 嚴格限定「同一班級」內調課 (維持課綱法定領域時數平衡)
+ *    - 杜絕自己調自己、重複調用已生效課堂、字串污染清洗
+ *    - 方案 A 全天 1~8 節彩色進度條 ＋ 五欄式每週無衝堂推薦看板 ＋ 可選月月曆指示器
+ * 
+ * 2. 方案二：同仁自辦委託代課 (Substitute)
+ *    - 委託人單向委託，受託代課教師在該時段必須為「完全空堂」
+ *    - 即時檢核防撞堂：同一時段絕不允許一人代兩班，同一課堂不允許重複委託
+ *    - 支援公假代課 ($455，需核准文號) 與私誼課務自理 (自費 $0)
+ *    - 智慧空堂人選推薦看板 (同領域學科優先 ＋ 同班科任優先 ＋ 方案 A 8 節全景進度條)
+ *    - 直接寫入 tasks 總母表，課表、月曆與月結清冊即刻全自動連動！
  */
+
+// ==========================================
+// 0. 模組 3 子頁籤切換：互調課 (swap) vs 自辦代課 (sub)
+// ==========================================
+let currentModule3SubTab = 'swap';
+
+function switchModule3SubTab(tab) {
+  currentModule3SubTab = tab;
+  const swapPane = document.getElementById('mod3SwapPane');
+  const subPane = document.getElementById('mod3SubPane');
+  const swapBtn = document.getElementById('subtab-mod3-swap');
+  const subBtn = document.getElementById('subtab-mod3-sub');
+
+  if (tab === 'swap') {
+    if (swapPane) swapPane.classList.remove('hidden');
+    if (subPane) subPane.classList.add('hidden');
+    if (swapBtn) {
+      swapBtn.className = "px-4 py-2 rounded-xl font-bold text-xs bg-indigo-600 text-white shadow-xs transition cursor-pointer flex items-center gap-1.5";
+    }
+    if (subBtn) {
+      subBtn.className = "px-4 py-2 rounded-xl font-semibold text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer flex items-center gap-1.5";
+    }
+    renderSwapsTable();
+  } else {
+    if (swapPane) swapPane.classList.add('hidden');
+    if (subPane) subPane.classList.remove('hidden');
+    if (subBtn) {
+      subBtn.className = "px-4 py-2 rounded-xl font-bold text-xs bg-emerald-600 text-white shadow-xs transition cursor-pointer flex items-center gap-1.5";
+    }
+    if (swapBtn) {
+      swapBtn.className = "px-4 py-2 rounded-xl font-semibold text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer flex items-center gap-1.5";
+    }
+    initSubFormControls();
+    renderSubstitutesTable();
+  }
+}
+
+// 月曆檢視內部狀態
+window.swapCalendarState = {
+  viewYear: 2026,
+  viewMonth: 11
+};
+
+// ==========================================
+// 1. 方案一：調課表單之週次與星期聯動控制
+// ==========================================
+function initSwapFormControls() {
+  const origWeekSel = document.getElementById('swapOrigWeek');
+  const targetWeekSel = document.getElementById('swapTargetWeek');
+  if (!origWeekSel || !targetWeekSel) return;
+
+  const curW = window.currentWeek || 1;
+
+  origWeekSel.innerHTML = '';
+  targetWeekSel.innerHTML = '';
+  for (let w = 1; w <= 21; w++) {
+    const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+    const label = dates.length ? `第 ${w} 週 (${dates[0].month}/${dates[0].date} ~ ${dates[4].month}/${dates[4].date})` : `第 ${w} 週`;
+    origWeekSel.add(new Option(label, w, false, w === curW));
+    targetWeekSel.add(new Option(label, w, false, w === curW));
+  }
+
+  updateOrigDayOptions();
+  updateTargetDayOptions();
+  syncCalendarToSelectedDates();
+}
+
+function updateOrigDayOptions() {
+  const weekSel = document.getElementById('swapOrigWeek');
+  const daySel = document.getElementById('swapOrigDay');
+  if (!weekSel || !daySel) return;
+
+  const w = parseInt(weekSel.value, 10) || 1;
+  const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+  const dayNames = ['週一', '週二', '週三', '週四', '週五'];
+
+  daySel.innerHTML = '';
+  dates.forEach((d, idx) => {
+    const opt = new Option(`${dayNames[idx]} (${d.month}/${d.date})`, idx + 1);
+    opt.dataset.roc = d.fullRoc;
+    opt.dataset.year = d.year || (parseInt(d.fullRoc.slice(0, 3), 10) + 1911);
+    opt.dataset.month = d.month;
+    opt.dataset.date = d.date;
+    daySel.add(opt);
+  });
+
+  updateOrigCourseOptions();
+  renderSwapCalendar();
+}
+
+function updateTargetDayOptions() {
+  const weekSel = document.getElementById('swapTargetWeek');
+  const daySel = document.getElementById('swapTargetDay');
+  if (!weekSel || !daySel) return;
+
+  const w = parseInt(weekSel.value, 10) || 1;
+  const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+  const dayNames = ['週一', '週二', '週三', '週四', '週五'];
+
+  daySel.innerHTML = '';
+  dates.forEach((d, idx) => {
+    const opt = new Option(`${dayNames[idx]} (${d.month}/${d.date})`, idx + 1);
+    opt.dataset.roc = d.fullRoc;
+    opt.dataset.year = d.year || (parseInt(d.fullRoc.slice(0, 3), 10) + 1911);
+    opt.dataset.month = d.month;
+    opt.dataset.date = d.date;
+    daySel.add(opt);
+  });
+
+  updateTargetCourseOptions();
+  renderSwapCalendar();
+}
+
+function syncCalendarToSelectedDates() {
+  const origDayOpt = document.getElementById('swapOrigDay')?.selectedOptions[0];
+  if (origDayOpt && origDayOpt.dataset.year && origDayOpt.dataset.month) {
+    window.swapCalendarState.viewYear = parseInt(origDayOpt.dataset.year, 10);
+    window.swapCalendarState.viewMonth = parseInt(origDayOpt.dataset.month, 10);
+  }
+  renderSwapCalendar();
+}
+
+function changeSwapCalendarMonth(delta) {
+  let m = window.swapCalendarState.viewMonth + delta;
+  let y = window.swapCalendarState.viewYear;
+  if (m < 1) {
+    m = 12;
+    y--;
+  } else if (m > 12) {
+    m = 1;
+    y++;
+  }
+  window.swapCalendarState.viewYear = y;
+  window.swapCalendarState.viewMonth = m;
+  renderSwapCalendar();
+}
+
+function resetSwapCalendarToSelectedMonth() {
+  syncCalendarToSelectedDates();
+}
+
+function renderSwapCalendar() {
+  const titleEl = document.getElementById('swapCalendarTitle');
+  const gridEl = document.getElementById('swapCalendarGrid');
+  if (!titleEl || !gridEl) return;
+
+  const y = window.swapCalendarState.viewYear;
+  const m = window.swapCalendarState.viewMonth;
+  titleEl.textContent = `${y}年 ${m}月`;
+
+  const origDayOpt = document.getElementById('swapOrigDay')?.selectedOptions[0];
+  const origRoc = origDayOpt ? origDayOpt.dataset.roc : '';
+  const origTeacher = document.getElementById('swapOrigTeacher')?.value || '申請人';
+
+  const targetDayOpt = document.getElementById('swapTargetDay')?.selectedOptions[0];
+  const targetRoc = targetDayOpt ? targetDayOpt.dataset.roc : '';
+  const targetTeacher = document.getElementById('swapTargetTeacher')?.value || '調課人';
+
+  const firstDay = new Date(y, m - 1, 1).getDay(); // 0 is Sunday
+  const daysInMonth = new Date(y, m, 0).getDate();
+
+  let html = '';
+
+  for (let i = 0; i < firstDay; i++) {
+    html += `<div class="h-7 flex items-center justify-center text-slate-700 text-xs">—</div>`;
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const roc = `${y - 1911}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+    const isOrig = (roc === origRoc);
+    const isTarget = (roc === targetRoc);
+    const dayOfWeek = (firstDay + d - 1) % 7;
+    const isWeekend = (dayOfWeek === 0 || dayOfWeek === 6);
+
+    let cellClass = "h-7 rounded-md flex flex-col items-center justify-center text-xs font-mono font-bold transition relative";
+    let badgeText = '';
+
+    if (isOrig && isTarget) {
+      cellClass += " bg-gradient-to-r from-indigo-600 to-emerald-600 text-white shadow-xs ring-2 ring-indigo-300";
+      badgeText = '<span class="text-[7px] leading-none text-white scale-75">原+調</span>';
+    } else if (isOrig) {
+      cellClass += " bg-indigo-600 text-white shadow-xs ring-2 ring-indigo-300";
+      badgeText = '<span class="text-[7px] leading-none text-indigo-100 scale-75">申請</span>';
+    } else if (isTarget) {
+      cellClass += " bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-300";
+      badgeText = '<span class="text-[7px] leading-none text-emerald-100 scale-75">調移</span>';
+    } else if (isWeekend) {
+      cellClass += " text-slate-500 hover:bg-slate-800";
+    } else {
+      cellClass += " text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer";
+    }
+
+    html += `
+      <div onclick="onCalendarDateClick(${y}, ${m}, ${d}, ${dayOfWeek})" class="${cellClass}" title="${isOrig ? '申請原課：' + origTeacher : (isTarget ? '調移目標：' + targetTeacher : '')}">
+        <span>${d}</span>
+        ${badgeText}
+      </div>
+    `;
+  }
+
+  gridEl.innerHTML = html;
+}
+
+function onCalendarDateClick(y, m, d, dayOfWeek) {
+  if (dayOfWeek < 1 || dayOfWeek > 5) return;
+  const targetRoc = `${y - 1911}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}`;
+  
+  for (let w = 1; w <= 21; w++) {
+    const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+    const matched = dates.find(item => item.fullRoc === targetRoc);
+    if (matched) {
+      const targetWeekSel = document.getElementById('swapTargetWeek');
+      const targetDaySel = document.getElementById('swapTargetDay');
+      if (targetWeekSel) {
+        targetWeekSel.value = w;
+        updateTargetDayOptions();
+      }
+      if (targetDaySel) {
+        targetDaySel.value = matched.day;
+        updateTargetCourseOptions();
+      }
+      renderSwapCalendar();
+      findAndRenderSwapRecommendations();
+      break;
+    }
+  }
+}
+
+// ==========================================
+// 2. 動態排課疊加引擎：計算指定教師當日實時課表 (含既有調課與代課)
+// ==========================================
+function getTeacherDynamicSlotsOnDate(tName, rocDateStr, dayOfWeek) {
+  const matrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const allSwaps = window.appData?.swaps || [];
+  const allTasks = window.appData?.tasks || [];
+
+  const slots = {};
+  for (let p = 1; p <= 8; p++) slots[p] = null;
+  matrix.filter(c => c.teacher === tName && c.day === dayOfWeek).forEach(c => {
+    slots[c.period] = `${c.classId} ${c.subject}`;
+  });
+
+  allSwaps.forEach(s => {
+    if (s.status === '已作廢') return;
+
+    if (s.origTeacher === tName && String(s.origDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.origPeriod)] = null;
+    }
+
+    if (s.targetTeacher === tName && String(s.origDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.origPeriod)] = `${cleanCourseName(s.origClassSubject)}`;
+    }
+
+    if (s.targetTeacher === tName && String(s.targetDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.targetPeriod)] = null;
+    }
+
+    if (s.origTeacher === tName && String(s.targetDate).trim() === String(rocDateStr).trim()) {
+      slots[Number(s.targetPeriod)] = `${cleanCourseName(s.targetClassSubject)}`;
+    }
+  });
+
+  allTasks.forEach(t => {
+    if (String(t.date).trim() !== String(rocDateStr).trim()) return;
+    const p = Number(t.period) || 1;
+    if (t.subTeacher === tName) {
+      slots[p] = `${t.classId} ${t.subject || '代課'}`;
+    } else if (t.origTeacher === tName) {
+      slots[p] = null;
+    }
+  });
+
+  return slots;
+}
+
+function cleanCourseName(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/\(代.*?\)/g, '')
+    .replace(/\(調入\)/g, '')
+    .replace(/\(同班可調\)/g, '')
+    .replace(/\(⚠️.*?\)/g, '')
+    .replace(/空堂對調/g, '')
+    .trim();
+}
+
+function updateOrigCourseOptions() {
+  const teacherSel = document.getElementById('swapOrigTeacher');
+  const daySel = document.getElementById('swapOrigDay');
+  const courseSel = document.getElementById('swapOrigCourseSelect');
+  const targetTeacherSel = document.getElementById('swapTargetTeacher');
+  if (!teacherSel || !daySel || !courseSel) return;
+
+  const teacher = teacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const opt = daySel.selectedOptions[0];
+  const rocDateStr = opt ? opt.dataset.roc : '';
+
+  // 1. 動態過濾調課教師選單：自動剔除本人
+  if (targetTeacherSel) {
+    const currentTarget = targetTeacherSel.value;
+    const roster = window.TEACHER_ROSTER || {};
+    targetTeacherSel.innerHTML = '';
+    Object.keys(roster).forEach(name => {
+      if (name === teacher) return; // 剔除本人！
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = `${name} (${roster[name]?.title || '教師'})`;
+      targetTeacherSel.appendChild(o);
+    });
+    if (currentTarget && currentTarget !== teacher) {
+      targetTeacherSel.value = currentTarget;
+    }
+  }
+
+  // 2. 取得申請教師當日動態排課
+  const dynamicSlots = getTeacherDynamicSlotsOnDate(teacher, rocDateStr, day);
+
+  courseSel.innerHTML = '';
+  let count = 0;
+  for (let p = 1; p <= 8; p++) {
+    const courseDesc = dynamicSlots[p];
+    if (courseDesc) {
+      count++;
+      const is8 = (p === 8);
+      const parts = cleanCourseName(courseDesc).split(' ');
+      const classId = parts[0] || '班級';
+      const subject = parts.slice(1).join(' ') || '科目';
+      const text = `第 ${p} 節：${classId} 班 ${subject} ${is8 ? '[第八節]' : ''}`;
+      const val = `${p}|${classId}|${subject}`;
+      courseSel.add(new Option(text, val));
+    }
+  }
+
+  if (count === 0) {
+    courseSel.add(new Option('(該日目前無排定課堂，請換日期)', ''));
+  }
+
+  updateTargetCourseOptions();
+  findAndRenderSwapRecommendations();
+}
+
+function updateTargetCourseOptions() {
+  const teacherSel = document.getElementById('swapTargetTeacher');
+  const daySel = document.getElementById('swapTargetDay');
+  const courseSel = document.getElementById('swapTargetCourseSelect');
+  const origCourseSel = document.getElementById('swapOrigCourseSelect');
+  if (!teacherSel || !daySel || !courseSel) return;
+
+  const teacher = teacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const opt = daySel.selectedOptions[0];
+  const rocDateStr = opt ? opt.dataset.roc : '';
+
+  const origVal = origCourseSel?.value || '';
+  const origClassId = origVal ? origVal.split('|')[1] : '';
+
+  const dynamicSlots = getTeacherDynamicSlotsOnDate(teacher, rocDateStr, day);
+
+  courseSel.innerHTML = '';
+  for (let p = 1; p <= 8; p++) {
+    const courseDesc = dynamicSlots[p];
+    if (courseDesc) {
+      const cleanDesc = cleanCourseName(courseDesc);
+      const is8 = (p === 8);
+      const parts = cleanDesc.split(' ');
+      const cId = parts[0] || '';
+      const isSameClass = (origClassId && cId === origClassId);
+      const tag = isSameClass ? ' (同班可調)' : ' (⚠️跨班-限教學組長)';
+      const text = `第 ${p} 節：${cleanDesc}${tag} ${is8 ? '[第八節]' : ''}`;
+      const val = `${p}|${cleanDesc}`;
+      courseSel.add(new Option(text, val));
+    } else {
+      const is8 = (p === 8);
+      const text = `第 ${p} 節：【空堂】${is8 ? '(第八節無課)' : '(無排課)'}`;
+      const val = `${p}|空堂對調`;
+      courseSel.add(new Option(text, val));
+    }
+  }
+}
+
+// 方案 A 橫向 8 節全景條平行推薦
+function findAndRenderSwapRecommendations() {
+  const origTeacherSel = document.getElementById('swapOrigTeacher');
+  const origDaySel = document.getElementById('swapOrigDay');
+  const origCourseSel = document.getElementById('swapOrigCourseSelect');
+  if (!origTeacherSel || !origDaySel || !origCourseSel) return;
+
+  const origCourseVal = origCourseSel.value;
+  if (!origCourseVal) {
+    for (let d = 1; d <= 5; d++) {
+      const listEl = document.getElementById(`swapRecColList_${d}`);
+      if (listEl) listEl.innerHTML = '<span class="text-xs text-slate-400">請選課堂...</span>';
+      const countEl = document.getElementById(`recColCount_${d}`);
+      if (countEl) countEl.textContent = '0 門';
+    }
+    return;
+  }
+
+  const [origPeriodStr, origClassId, origSubject] = origCourseVal.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+  const origTeacher = origTeacherSel.value;
+  const origDay = parseInt(origDaySel.value, 10) || 1;
+  const origRocDateStr = origDaySel.selectedOptions[0]?.dataset.roc || '';
+
+  const matrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const roster = window.TEACHER_ROSTER || {};
+
+  const targetWeekSel = document.getElementById('swapTargetWeek');
+  const targetW = parseInt(targetWeekSel?.value, 10) || parseInt(document.getElementById('swapOrigWeek')?.value, 10) || 1;
+  const targetWeekDates = typeof getWeekDates === 'function' ? getWeekDates(targetW) : [];
+
+  const origTeacherSubject = roster[origTeacher]?.subject || '';
+  const dayNames = ['週一', '週二', '週三', '週四', '週五'];
+
+  function calcMaxConsecutive(slots, extraPeriod) {
+    let maxC = 0, currC = 0;
+    for (let p = 1; p <= 8; p++) {
+      if (slots[p] !== null || p === extraPeriod) {
+        currC++;
+        if (currC > maxC) maxC = currC;
+      } else {
+        currC = 0;
+      }
+    }
+    return maxC;
+  }
+
+  let totalRecCount = 0;
+
+  for (let dayIdx = 1; dayIdx <= 5; dayIdx++) {
+    const listEl = document.getElementById(`swapRecColList_${dayIdx}`);
+    const countEl = document.getElementById(`recColCount_${dayIdx}`);
+    const headerEl = document.getElementById(`recColHeader_${dayIdx}`);
+    if (!listEl) continue;
+
+    const targetDateInfo = targetWeekDates[dayIdx - 1] || {};
+    const targetRocDate = targetDateInfo.fullRoc || '';
+    if (headerEl && targetDateInfo.month) {
+      headerEl.textContent = `${dayNames[dayIdx - 1]} (${targetDateInfo.month}/${targetDateInfo.date})`;
+    }
+
+    const dayRecs = [];
+
+    matrix.forEach(c => {
+      const candTeacher = c.teacher;
+      const candDay = c.day;
+      const candPeriod = c.period;
+      const candClassId = c.classId;
+      const candSubject = c.subject;
+
+      if (candDay !== dayIdx) return;
+      if (candTeacher === origTeacher) return;
+      if (candClassId !== origClassId) return;
+
+      const candSlotsOnOrigDate = getTeacherDynamicSlotsOnDate(candTeacher, origRocDateStr, origDay);
+      if (candSlotsOnOrigDate[origPeriod] !== null) return;
+
+      const origSlotsOnTargetDate = getTeacherDynamicSlotsOnDate(origTeacher, targetRocDate, dayIdx);
+      if (origSlotsOnTargetDate[candPeriod] !== null) return;
+
+      if ((origPeriod === 8) !== (candPeriod === 8)) return;
+
+      const candSlotsOnTargetDate = getTeacherDynamicSlotsOnDate(candTeacher, targetRocDate, dayIdx);
+      const candMaxConsec = calcMaxConsecutive(candSlotsOnTargetDate, candPeriod);
+
+      let score = 100;
+      const badges = [];
+
+      const candSubj = roster[candTeacher]?.subject || '';
+      if (candSubj && origTeacherSubject && (candSubj.includes(origTeacherSubject) || origTeacherSubject.includes(candSubj))) {
+        score += 50;
+        badges.push({ text: '同領域', bg: 'bg-emerald-100 text-emerald-800' });
+      }
+
+      const candTitle = roster[candTeacher]?.title || '專任教師';
+      if (candTitle.includes('專任')) {
+        score += 20;
+        badges.push({ text: '專任', bg: 'bg-indigo-100 text-indigo-800' });
+      } else if (candTitle.includes('導師')) {
+        score += 10;
+        badges.push({ text: '導師', bg: 'bg-blue-100 text-blue-800' });
+      }
+
+      if (candMaxConsec >= 4) {
+        score -= 60;
+        badges.push({ text: '連4堂⚠️', bg: 'bg-rose-100 text-rose-800 font-bold' });
+      } else if (candMaxConsec === 3) {
+        score -= 30;
+        badges.push({ text: '連3堂⚠️', bg: 'bg-amber-100 text-amber-800 font-bold' });
+      } else {
+        badges.push({ text: '無連堂', bg: 'bg-teal-50 text-teal-800' });
+      }
+
+      dayRecs.push({
+        teacher: candTeacher,
+        title: candTitle,
+        day: candDay,
+        period: candPeriod,
+        classId: candClassId,
+        subject: candSubject,
+        score: score,
+        badges: badges,
+        candSlotsTargetDate: candSlotsOnTargetDate,
+        candMaxConsec: candMaxConsec,
+        targetSlot: candPeriod
+      });
+    });
+
+    dayRecs.sort((a, b) => b.score - a.score);
+    totalRecCount += dayRecs.length;
+
+    if (countEl) countEl.textContent = `${dayRecs.length} 門`;
+
+    if (dayRecs.length === 0) {
+      listEl.innerHTML = '<div class="p-3 text-center text-slate-400 text-xs">無合適推薦</div>';
+      continue;
+    }
+
+    let cardsHtml = '';
+    dayRecs.forEach(r => {
+      let miniBarHtml = '<div class="flex items-center gap-0.5 w-full justify-between pt-1 select-none">';
+
+      // 上午 1 ~ 4 節
+      miniBarHtml += '<div class="flex items-center gap-0.5">';
+      for (let p = 1; p <= 4; p++) {
+        const isTarget = (p === r.targetSlot);
+        const slotVal = r.candSlotsTargetDate[p];
+        if (isTarget) {
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★調入點">★調</div>`;
+        } else if (slotVal) {
+          const cName = slotVal.split(' ')[0] || '課';
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+        } else {
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+        }
+      }
+      miniBarHtml += '</div>';
+
+      miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+      // 下午 5 ~ 7 節
+      miniBarHtml += '<div class="flex items-center gap-0.5">';
+      for (let p = 5; p <= 7; p++) {
+        const isTarget = (p === r.targetSlot);
+        const slotVal = r.candSlotsTargetDate[p];
+        if (isTarget) {
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★調入點">★調</div>`;
+        } else if (slotVal) {
+          const cName = slotVal.split(' ')[0] || '課';
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+        } else {
+          miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+        }
+      }
+      miniBarHtml += '</div>';
+
+      miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+      // 第 8 節
+      const isTarget8 = (r.targetSlot === 8);
+      const slotVal8 = r.candSlotsTargetDate[8];
+      if (isTarget8) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第8節：★調入點">★8</div>`;
+      } else if (slotVal8) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-purple-900 text-purple-100 font-bold text-[8px] flex items-center justify-center" title="第8節課輔">輔</div>`;
+      } else {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第8節：空堂">空</div>`;
+      }
+
+      miniBarHtml += '</div>';
+
+      const cardData = JSON.stringify(r).replace(/"/g, '&quot;');
+      const badgesHtml = r.badges.map(b => `<span class="text-[9px] px-1 py-0.2 rounded ${b.bg}">${b.text}</span>`).join(' ');
+
+      cardsHtml += `
+        <div class="p-2 rounded-lg border ${r.candMaxConsec >= 4 ? 'border-rose-200 bg-rose-50/20' : (r.candMaxConsec === 3 ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200 bg-slate-50/60')} hover:border-indigo-400 transition shadow-2xs space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-black text-slate-900">${r.teacher}</span>
+            <span class="text-[10px] text-slate-500 font-medium">(${r.title})</span>
+          </div>
+
+          <div class="flex items-center justify-between text-xs font-bold text-indigo-700 bg-white px-1.5 py-0.5 rounded border border-indigo-100">
+            <span>第 ${r.period} 節</span>
+            <span class="truncate ml-1">${r.classId} ${r.subject}</span>
+          </div>
+
+          ${miniBarHtml}
+
+          <div class="flex items-center justify-between pt-0.5">
+            <div class="flex items-center gap-1 flex-wrap">
+              ${badgesHtml}
+            </div>
+            <button type="button" onclick="applySwapRecommendation('${cardData}')" class="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shadow-2xs transition cursor-pointer">
+              套用 ➔
+            </button>
+          </div>
+        </div>
+      `;
+    });
+
+    listEl.innerHTML = cardsHtml;
+  }
+
+  const globalHint = document.getElementById('swapRecommendGlobalHint');
+  if (globalHint) {
+    globalHint.textContent = `(全週共找到 ${totalRecCount} 門合適課堂)`;
+  }
+}
+
+function applySwapRecommendation(jsonStr) {
+  try {
+    const r = JSON.parse(jsonStr.replace(/&quot;/g, '"'));
+    const targetTeacherSel = document.getElementById('swapTargetTeacher');
+    const targetDaySel = document.getElementById('swapTargetDay');
+    const targetWeekSel = document.getElementById('swapTargetWeek');
+    const origWeekSel = document.getElementById('swapOrigWeek');
+
+    if (!targetTeacherSel || !targetDaySel) return;
+
+    if (r.candMaxConsec >= 4) {
+      const confirmContinuous = window.confirm(`⚠️ 【高負載連堂提醒】\n${r.teacher} 老師在此調動後，當日將「連續上課 ${r.candMaxConsec} 節」！\n\n請問確認仍要套用此推薦人選嗎？`);
+      if (!confirmContinuous) return;
+    }
+
+    if (targetWeekSel && origWeekSel) {
+      targetWeekSel.value = origWeekSel.value;
+      updateTargetDayOptions();
+    }
+
+    targetTeacherSel.value = r.teacher;
+    targetDaySel.value = r.day;
+    updateTargetCourseOptions();
+
+    const targetCourseSel = document.getElementById('swapTargetCourseSelect');
+    if (targetCourseSel) {
+      const matchVal = `${r.period}|${r.classId} ${r.subject}`;
+      targetCourseSel.value = matchVal;
+
+      targetCourseSel.classList.add('ring-2', 'ring-emerald-500');
+      setTimeout(() => targetCourseSel.classList.remove('ring-2', 'ring-emerald-500'), 1200);
+    }
+
+    renderSwapCalendar();
+
+  } catch (e) {
+    console.error('套用推薦失敗：', e);
+  }
+}
+
+function setQuickReason(text) {
+  const reasonInput = document.getElementById('swapReason');
+  if (reasonInput) {
+    reasonInput.value = text;
+    reasonInput.focus();
+  }
+}
 
 function renderSwapsTable() {
   const tbody = document.getElementById('swapsTbody');
   const emptyHint = document.getElementById('swapsEmptyHint');
   if (!tbody) return;
 
-  const swaps = window.appData ? window.appData.swaps : [];
+  initSwapFormControls();
 
-  if (!swaps || swaps.length === 0) {
+  const swaps = window.appData?.swaps || [];
+  const currentUser = window.currentUser || { role: 'guest' };
+  const isAdmin = currentUser.role === 'admin';
+  const teacherName = currentUser.teacherName;
+
+  if (swaps.length === 0) {
     tbody.innerHTML = '';
     if (emptyHint) emptyHint.classList.remove('hidden');
     return;
   }
 
   if (emptyHint) emptyHint.classList.add('hidden');
-  let html = '';
 
-  swaps.forEach((swap, index) => {
+  let html = '';
+  swaps.forEach((s, idx) => {
+    const isCancelled = s.status === '已作廢';
+    const canCancel = !isCancelled && (isAdmin || (currentUser.role === 'teacher' && s.origTeacher === teacherName));
+    const pureOrigCourse = cleanCourseName(s.origClassSubject);
+    const pureTargetCourse = cleanCourseName(s.targetClassSubject);
+
     html += `
-      <tr class="hover:bg-slate-50 transition border-b border-slate-100 text-xs">
-        <td class="py-2.5 px-3 font-bold text-slate-800">${swap.origTeacher}</td>
-        <td class="py-2.5 px-3 font-mono text-slate-600">${swap.origDate} 第${swap.origPeriod}節</td>
-        <td class="py-2.5 px-3 font-bold text-indigo-900">${swap.origClassSubject}</td>
-        <td class="py-2.5 px-3 text-center text-slate-400 font-bold">⇄</td>
-        <td class="py-2.5 px-3 font-bold text-slate-800">${swap.targetTeacher}</td>
-        <td class="py-2.5 px-3 font-mono text-slate-600">${swap.targetDate} 第${swap.targetPeriod}節</td>
-        <td class="py-2.5 px-3 font-bold text-indigo-900">${swap.targetClassSubject}</td>
-        <td class="py-2.5 px-3 text-slate-600 max-w-xs truncate" title="${swap.reason}">${swap.reason}</td>
+      <tr class="${isCancelled ? 'bg-slate-100/60 opacity-60 text-slate-400' : 'hover:bg-slate-50'} border-b border-slate-100 transition text-xs">
+        <td class="py-2.5 px-3 font-bold ${isCancelled ? 'line-through text-slate-400' : 'text-slate-800'}">
+          ${s.origTeacher}
+        </td>
+        <td class="py-2.5 px-3 font-mono font-semibold">
+          ${s.origDate} 第${s.origPeriod}節
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded ${isCancelled ? 'bg-slate-200 text-slate-500' : 'bg-indigo-50 text-indigo-700 font-bold border border-indigo-200'}">
+            ${pureOrigCourse}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 text-center text-slate-400 font-black">
+          ${isCancelled ? '✖' : '⇄'}
+        </td>
+        <td class="py-2.5 px-3 font-bold ${isCancelled ? 'line-through text-slate-400' : 'text-slate-800'}">
+          ${s.targetTeacher}
+        </td>
+        <td class="py-2.5 px-3 font-mono font-semibold">
+          ${s.targetDate} 第${s.targetPeriod}節
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded ${isCancelled ? 'bg-slate-200 text-slate-500' : 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-200'}">
+            ${pureTargetCourse}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${s.reason || ''}">
+          ${s.reason || '無事由'}
+        </td>
         <td class="py-2.5 px-3 text-center">
-          <button onclick="deleteSwapWithAuth(${index})" class="px-2 py-1 text-[11px] font-bold rounded bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition shadow-2xs">
-            撤銷
-          </button>
+          ${isCancelled ? `
+            <span class="text-[11px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">已作廢</span>
+          ` : (canCancel ? `
+            <button onclick="handleCancelSwap('${s.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
+              撤銷
+            </button>
+          ` : `
+            <span class="text-slate-400 text-[11px]">無權限</span>
+          `)}
         </td>
       </tr>
     `;
@@ -45,142 +748,866 @@ function renderSwapsTable() {
   tbody.innerHTML = html;
 }
 
-function handleAddSwapSubmit(event) {
-  event.preventDefault();
+async function handleAddSwapSubmit(e) {
+  e.preventDefault();
 
-  const origTeacher = document.getElementById('swapOrigTeacher').value;
-  const targetTeacher = document.getElementById('swapTargetTeacher').value;
+  const currentUser = window.currentUser || { role: 'guest' };
+  if (currentUser.role === 'guest') {
+    alert('⚠️ 請先以教師或課務組長身分登入後再進行調課！');
+    if (typeof openLoginModal === 'function') openLoginModal();
+    return;
+  }
+
+  const origTeacher = document.getElementById('swapOrigTeacher')?.value.trim();
+  const origDayOpt = document.getElementById('swapOrigDay')?.selectedOptions[0];
+  const origDate = origDayOpt?.dataset.roc || '';
+  const origCourseVal = document.getElementById('swapOrigCourseSelect')?.value;
+
+  const targetTeacher = document.getElementById('swapTargetTeacher')?.value.trim();
+  const targetDayOpt = document.getElementById('swapTargetDay')?.selectedOptions[0];
+  const targetDate = targetDayOpt?.dataset.roc || '';
+  const targetCourseVal = document.getElementById('swapTargetCourseSelect')?.value;
+  const reason = document.getElementById('swapReason')?.value.trim();
+
+  if (!origCourseVal) {
+    alert('⚠️ 申請教師在該日無排定課堂，無法調課！請更換授課日期。');
+    return;
+  }
 
   if (origTeacher === targetTeacher) {
-    alert('⚠️ 申請教師與協同教師不能為同一人！');
+    alert('❌ 【調課邏輯錯誤】：禁止申請教師與調課教師為同一人！\n若為個人請假或私誼調課，必須由另一位教師協助代課或對調。');
     return;
   }
 
-  // 1. 申請人單方密碼驗證
-  const roster = window.TEACHER_ROSTER || {};
-  const correctPwd = roster[origTeacher]?.password || '1234';
+  const [origPeriodStr, origClassId, origSubject] = origCourseVal.split('|');
+  const [targetPeriodStr, rawTargetCourse] = targetCourseVal.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+  const targetPeriod = parseInt(targetPeriodStr, 10);
 
-  const userPwd = window.prompt(`🔒 請輸入【${origTeacher} 老師】的調課密碼 (預設為 1234)：`);
-  if (userPwd === null) return; // 使用者按取消
+  const cleanOrigCourse = cleanCourseName(`${origClassId} ${origSubject}`);
+  const cleanTargetCourse = cleanCourseName(rawTargetCourse);
 
-  if (userPwd.trim() !== correctPwd) {
-    alert('❌ 密碼錯誤！調課申請已取消。\n若忘記密碼請洽課務組長協助重設。');
+  const allSwaps = window.appData?.swaps || [];
+  const isOrigAlreadySwapped = allSwaps.some(s => 
+    s.status === '生效中' && 
+    s.origTeacher === origTeacher && 
+    String(s.origDate).trim() === String(origDate).trim() && 
+    Number(s.origPeriod) === origPeriod
+  );
+  if (isOrigAlreadySwapped) {
+    alert(`❌ 【時段已被佔用】：【${origTeacher} 老師】在 ${origDate} 第${origPeriod}節 已經有一筆生效中的調課申請，不可重複調出！`);
     return;
   }
 
-  // 2. 建立調課物件
-  const newSwap = {
-    id: 'swap_' + Date.now(),
-    origTeacher: origTeacher,
-    origDate: document.getElementById('swapOrigDate').value.replace(/[^0-9]/g, ''),
-    origPeriod: parseInt(document.getElementById('swapOrigPeriod').value, 10),
-    origClassSubject: document.getElementById('swapOrigClassSubject').value.trim(),
-    targetTeacher: targetTeacher,
-    targetDate: document.getElementById('swapTargetDate').value.replace(/[^0-9]/g, ''),
-    targetPeriod: parseInt(document.getElementById('swapTargetPeriod').value, 10),
-    targetClassSubject: document.getElementById('swapTargetClassSubject').value.trim(),
-    reason: document.getElementById('swapReason').value.trim()
-  };
-
-  window.appData.swaps.push(newSwap);
-
-  if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
-  renderSwapsTable();
-  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
-
-  document.getElementById('addSwapForm').reset();
-  alert(`✅ 調課申請成功！\n課表與日曆已即時同步更新。`);
-
-  if (window.appData.config.apiUrl && typeof pushToCloud === 'function') {
-    pushToCloud();
+  const isTargetAlreadyOccupied = allSwaps.some(s => 
+    s.status === '生效中' && 
+    s.targetTeacher === targetTeacher && 
+    String(s.targetDate).trim() === String(targetDate).trim() && 
+    Number(s.targetPeriod) === targetPeriod
+  );
+  if (isTargetAlreadyOccupied) {
+    alert(`❌ 【調課教師時段衝突】：【${targetTeacher} 老師】在 ${targetDate} 第${targetPeriod}節 已經排有調課行程，不可重複調用！`);
+    return;
   }
-}
 
-function deleteSwapWithAuth(index) {
-  const swap = window.appData.swaps[index];
-  if (!swap) return;
+  const origClass = extractClassId(cleanOrigCourse);
+  const targetClass = extractClassId(cleanTargetCourse);
+  const isSameClass = (origClass && targetClass && origClass === targetClass);
 
-  const isAdmin = window.isAdminUnlocked === true;
-  const roster = window.TEACHER_ROSTER || {};
-  const correctPwd = roster[swap.origTeacher]?.password || '1234';
+  if (!isSameClass) {
+    if (currentUser.role !== 'admin') {
+      alert(`🚫 【調課限制：只能在同一班級內調課】\n\n依學校課綱授課平衡規定，同仁自辦調課僅限於「同一班級」內互調（例如：${origClass} 社會 換 ${origClass} 數學）。\n\n您選擇了跨班調動（${origClass} 換 ${targetClass || '空堂'}）。\n若有跨班交換或特殊調動需求，請洽【教學組長】協助處理！`);
+      return;
+    } else {
+      const confirmCross = window.confirm(`⚠️ 【教學組長權限提示】\n此筆調課為「跨班調動」（${origClass} 換 ${targetClass || '空堂'}）。\n\n請問確認要以教學組長權限核准此項特殊調動嗎？`);
+      if (!confirmCross) return;
+    }
+  }
 
+  const isOrigEighth = (origPeriod === 8);
+  const isTargetEighth = (targetPeriod === 8);
+  if (isOrigEighth !== isTargetEighth) {
+    alert('🚫 【會計鐘點管制】\n日間正規課 (第1~7節，公款鐘點 $455) 嚴格禁止與第 8 節課後輔導 (代收代付 $450) 跨界互調！\n\n日間課請與日間課對調，第八節僅能與第八節互調。');
+    return;
+  }
+
+  const baselineMatrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const targetDay = parseInt(document.getElementById('swapTargetDay')?.value, 10) || 1;
+  const specialEdConflicts = baselineMatrix.filter(b => 
+    b.isSpecialEd && b.day === targetDay && b.period === targetPeriod
+  );
+
+  if (specialEdConflicts.length > 0) {
+    const spInfo = specialEdConflicts.map(s => `${s.classId} (${s.teacher}老師 ${s.subject})`).join('、');
+    const proceed = window.confirm(`⚠️ 【特教抽離時段重疊警示】\n目標時段 (週${targetDay} 第${targetPeriod}節) 與特教資源班抽離課堂重疊：\n${spInfo}\n\n調課可能影響資源班學生抽離行程，是否確認仍要送出調課？`);
+    if (!proceed) return;
+  }
+
+  const isAdmin = currentUser.role === 'admin';
   if (!isAdmin) {
-    const inputPwd = window.prompt(`🔒 撤銷調課確認：\n請輸入【${swap.origTeacher} 老師】的調課密碼，或由組長解鎖最高權限：`);
-    if (inputPwd === null) return;
-    if (inputPwd.trim() !== correctPwd && inputPwd.trim() !== (window.appData.config.adminPassword || 'fatman')) {
-      alert('❌ 密碼驗證失敗，無法撤銷此筆調課！');
+    if (currentUser.teacherName !== origTeacher) {
+      alert(`❌ 權限不符：您目前登入身分為【${currentUser.teacherName}】，無法代表【${origTeacher} 老師】發起調課！`);
+      return;
+    }
+
+    const inputPin = window.prompt(`🔑 請輸入【${origTeacher} 老師】的調課密碼以確認送出：`);
+    if (inputPin === null) return;
+
+    const roster = window.TEACHER_ROSTER || {};
+    const correctPin = String(roster[origTeacher]?.password || '1234').trim();
+    if (String(inputPin).trim() !== correctPin) {
+      alert('❌ 調課密碼不正確！調課申請未送出。');
       return;
     }
   }
 
-  if (window.confirm(`確定要撤銷 ${swap.origTeacher} ⇄ ${swap.targetTeacher} 的調課申請嗎？`)) {
-    window.appData.swaps.splice(index, 1);
-    if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
-    renderSwapsTable();
-    if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
-    alert('✅ 調課已順利撤銷！');
+  const newSwap = {
+    id: 'SW_' + Date.now().toString(36).toUpperCase(),
+    origTeacher,
+    origDate,
+    origPeriod,
+    origClassSubject: cleanOrigCourse,
+    targetTeacher,
+    targetDate,
+    targetPeriod,
+    targetClassSubject: cleanTargetCourse,
+    reason,
+    status: '生效中',
+    timestamp: new Date().toLocaleString('zh-TW', { hour12: false })
+  };
 
-    if (window.appData.config.apiUrl && typeof pushToCloud === 'function') {
-      pushToCloud();
-    }
-  }
+  if (!window.appData) window.appData = { swaps: [] };
+  if (!Array.isArray(window.appData.swaps)) window.appData.swaps = [];
+  window.appData.swaps.unshift(newSwap);
+
+  try {
+    localStorage.setItem('feisha_swaps_115_1', JSON.stringify(window.appData.swaps));
+  } catch (err) {}
+
+  renderSwapsTable();
+  updateOrigCourseOptions();
+  renderSwapCalendar();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+
+  syncSwapToCloud(newSwap);
+
+  document.getElementById('swapReason').value = '';
+  alert(`✅ 互調課申請已成功登記！\n【${origTeacher} 老師】與【${targetTeacher} 老師】的課表與空堂狀態已即時連動更新。`);
 }
 
-/**
- * 教師自辦修改調課密碼
- */
-function promptChangeTeacherPassword() {
-  const roster = window.TEACHER_ROSTER || {};
-  const names = Object.keys(roster);
-  if (names.length === 0) {
-    alert('尚未載入教師名冊！');
+async function handleCancelSwap(swapIdOrIndex) {
+  const currentUser = window.currentUser || { role: 'guest' };
+  const isAdmin = currentUser.role === 'admin';
+  const swaps = window.appData?.swaps || [];
+
+  const targetSwap = swaps.find(s => s.id === swapIdOrIndex) || swaps[swapIdOrIndex];
+  if (!targetSwap) {
+    alert('找不到該筆調課紀錄！');
     return;
   }
 
-  const name = window.prompt(`請輸入欲修改密碼的教師姓名 (例如：蔡明振)：`);
-  if (!name || !roster[name]) {
-    if (name) alert(`找不到「${name}」老師，請確認姓名是否正確。`);
+  if (!isAdmin && targetSwap.origTeacher !== currentUser.teacherName) {
+    alert('❌ 您只能撤銷由您本人發起的調課申請！');
     return;
   }
 
-  const oldPwd = window.prompt(`請輸入【${name} 老師】的原密碼 (預設為 1234)：`);
-  if (oldPwd === null) return;
-  if (oldPwd.trim() !== (roster[name].password || '1234')) {
-    alert('❌ 原密碼不正確！');
-    return;
+  if (!isAdmin) {
+    const inputPin = window.prompt(`🔑 請輸入【${currentUser.teacherName} 老師】的密碼以確認撤銷調課：`);
+    if (inputPin === null) return;
+    const roster = window.TEACHER_ROSTER || {};
+    const correctPin = String(roster[currentUser.teacherName]?.password || '1234').trim();
+    if (String(inputPin).trim() !== correctPin) {
+      alert('❌ 密碼不正確！撤銷失敗。');
+      return;
+    }
+  } else {
+    if (!window.confirm(`確定要以課務組長權限撤銷【${targetSwap.origTeacher}】與【${targetSwap.targetTeacher}】的這筆調課嗎？`)) {
+      return;
+    }
   }
 
-  const newPwd = window.prompt(`請輸入新密碼 (4~8 碼數字或英文字元)：`);
-  if (!newPwd || newPwd.trim().length < 4) {
-    alert('⚠️ 新密碼長度不得少於 4 碼！');
-    return;
-  }
+  targetSwap.status = '已作廢';
 
-  // 1. 本地更新
-  roster[name].password = newPwd.trim();
-  localStorage.setItem('feisha_teacher_roster_115_1', JSON.stringify(roster));
+  try {
+    localStorage.setItem('feisha_swaps_115_1', JSON.stringify(swaps));
+  } catch (err) {}
 
-  // 2. 雲端同步寫回試算表「教師編制」第 G 欄
-  const apiUrl = window.appData?.config?.apiUrl;
+  renderSwapsTable();
+  updateOrigCourseOptions();
+  renderSwapCalendar();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+
+  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
   if (apiUrl && apiUrl.startsWith('http')) {
     fetch(apiUrl, {
       method: 'POST',
       mode: 'no-cors',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
-        action: 'updateTeacherPassword',
-        teacherName: name,
-        newPassword: newPwd.trim()
+        action: 'cancelSwap',
+        swapId: targetSwap.id,
+        operatorRole: currentUser.role,
+        operatorName: currentUser.teacherName || '課務組長'
       })
-    }).then(() => {
-      alert(`🎉 恭喜【${name} 老師】！\n調課密碼已成功修改為新密碼，並已即時同步至雲端試算表。`);
     });
-  } else {
-    alert(`🎉 【${name} 老師】調課密碼已在本機更新完成！`);
+  }
+
+  alert('✅ 該筆調課已作廢，雙方課表與空堂狀態已即刻還原！');
+}
+
+// ==========================================
+// 3. 方案二：同仁自辦委託代課核心引擎 (Substitute Workflow)
+// ==========================================
+
+function initSubFormControls() {
+  const origTeacherSel = document.getElementById('subOrigTeacher');
+  const weekSel = document.getElementById('subOrigWeek');
+  if (!origTeacherSel || !weekSel) return;
+
+  const roster = window.TEACHER_ROSTER || {};
+  const currentTeacher = window.currentUser?.teacherName;
+  origTeacherSel.innerHTML = '';
+  Object.keys(roster).forEach(name => {
+    const isSel = (name === currentTeacher || (!currentTeacher && name === '阮建安'));
+    origTeacherSel.add(new Option(`${name} (${roster[name]?.title || '教師'})`, name, false, isSel));
+  });
+
+  const curW = window.currentWeek || 1;
+  weekSel.innerHTML = '';
+  for (let w = 1; w <= 21; w++) {
+    const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+    const label = dates.length ? `第 ${w} 週 (${dates[0].month}/${dates[0].date} ~ ${dates[4].month}/${dates[4].date})` : `第 ${w} 週`;
+    weekSel.add(new Option(label, w, false, w === curW));
+  }
+
+  updateSubOrigDayOptions();
+}
+
+function updateSubOrigDayOptions() {
+  const weekSel = document.getElementById('subOrigWeek');
+  const daySel = document.getElementById('subOrigDay');
+  if (!weekSel || !daySel) return;
+
+  const w = parseInt(weekSel.value, 10) || 1;
+  const dates = typeof getWeekDates === 'function' ? getWeekDates(w) : [];
+  const dayNames = ['週一', '週二', '週三', '週四', '週五'];
+
+  daySel.innerHTML = '';
+  dates.forEach((d, idx) => {
+    const opt = new Option(`${dayNames[idx]} (${d.month}/${d.date})`, idx + 1);
+    opt.dataset.roc = d.fullRoc;
+    opt.dataset.year = d.year || (parseInt(d.fullRoc.slice(0, 3), 10) + 1911);
+    opt.dataset.month = d.month;
+    opt.dataset.date = d.date;
+    daySel.add(opt);
+  });
+
+  updateSubOrigCourseOptions();
+}
+
+function updateSubOrigCourseOptions() {
+  const teacherSel = document.getElementById('subOrigTeacher');
+  const daySel = document.getElementById('subOrigDay');
+  const courseSel = document.getElementById('subOrigCourseSelect');
+  if (!teacherSel || !daySel || !courseSel) return;
+
+  const teacher = teacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const opt = daySel.selectedOptions[0];
+  const rocDateStr = opt ? opt.dataset.roc : '';
+
+  const dynamicSlots = getTeacherDynamicSlotsOnDate(teacher, rocDateStr, day);
+
+  courseSel.innerHTML = '';
+  let count = 0;
+  for (let p = 1; p <= 8; p++) {
+    const courseDesc = dynamicSlots[p];
+    if (courseDesc) {
+      count++;
+      const is8 = (p === 8);
+      const parts = cleanCourseName(courseDesc).split(' ');
+      const classId = parts[0] || '班級';
+      const subject = parts.slice(1).join(' ') || '科目';
+      const text = `第 ${p} 節：${classId} 班 ${subject} ${is8 ? '[第八節]' : ''}`;
+      const val = `${p}|${classId}|${subject}`;
+      courseSel.add(new Option(text, val));
+    }
+  }
+
+  if (count === 0) {
+    courseSel.add(new Option('(該日目前無排定課堂，請換日期)', ''));
+  }
+
+  updateSubTargetTeacherOptions();
+  findAndRenderSubRecommendations();
+}
+
+function updateSubTargetTeacherOptions() {
+  const targetSel = document.getElementById('subTargetTeacher');
+  const origTeacherSel = document.getElementById('subOrigTeacher');
+  const daySel = document.getElementById('subOrigDay');
+  const courseSel = document.getElementById('subOrigCourseSelect');
+  if (!targetSel || !origTeacherSel || !daySel || !courseSel) return;
+
+  const origTeacher = origTeacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const opt = daySel.selectedOptions[0];
+  const rocDateStr = opt ? opt.dataset.roc : '';
+  const courseVal = courseSel.value;
+  const origPeriod = courseVal ? parseInt(courseVal.split('|')[0], 10) : 1;
+
+  const roster = window.TEACHER_ROSTER || {};
+  targetSel.innerHTML = '';
+
+  let availableCount = 0;
+  Object.keys(roster).forEach(name => {
+    if (name === origTeacher) return; // 排除自己！
+
+    // 檢核該教師在當天該節次是否為空堂
+    const dynamicSlots = getTeacherDynamicSlotsOnDate(name, rocDateStr, day);
+    if (dynamicSlots[origPeriod] === null) {
+      availableCount++;
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = `${name} (${roster[name]?.title || '教師'}) - 該節空堂可代`;
+      targetSel.appendChild(o);
+    }
+  });
+
+  if (availableCount === 0) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = '(該節次全校同仁皆有排課，請洽教務組長)';
+    targetSel.appendChild(o);
   }
 }
 
+// 智慧代課候選人推薦看板 (方案 A 8 節彩色進度條)
+function findAndRenderSubRecommendations() {
+  const origTeacherSel = document.getElementById('subOrigTeacher');
+  const daySel = document.getElementById('subOrigDay');
+  const courseSel = document.getElementById('subOrigCourseSelect');
+  const listEl = document.getElementById('subRecommendCardsList');
+  const countHint = document.getElementById('subRecommendCountHint');
+  if (!origTeacherSel || !daySel || !courseSel || !listEl) return;
+
+  const courseVal = courseSel.value;
+  if (!courseVal) {
+    listEl.innerHTML = '<div class="col-span-full p-4 text-center text-slate-400 text-xs">請先選取欲委託代課之課堂...</div>';
+    if (countHint) countHint.textContent = '';
+    return;
+  }
+
+  const [origPeriodStr, origClassId, origSubject] = courseVal.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+  const origTeacher = origTeacherSel.value;
+  const day = parseInt(daySel.value, 10) || 1;
+  const rocDateStr = daySel.selectedOptions[0]?.dataset.roc || '';
+
+  const matrix = window.BASELINE_SCHEDULE_MATRIX || [];
+  const roster = window.TEACHER_ROSTER || {};
+  const origTeacherSubject = roster[origTeacher]?.subject || '';
+
+  function calcMaxConsecutive(slots, extraPeriod) {
+    let maxC = 0, currC = 0;
+    for (let p = 1; p <= 8; p++) {
+      if (slots[p] !== null || p === extraPeriod) {
+        currC++;
+        if (currC > maxC) maxC = currC;
+      } else {
+        currC = 0;
+      }
+    }
+    return maxC;
+  }
+
+  const candidates = [];
+
+  Object.keys(roster).forEach(candTeacher => {
+    if (candTeacher === origTeacher) return; // 排除委託人自己
+
+    // 1. 檢核該教師在當天該節是否為絕對空堂
+    const dynamicSlots = getTeacherDynamicSlotsOnDate(candTeacher, rocDateStr, day);
+    if (dynamicSlots[origPeriod] !== null) return; // 已佔用，跳過！
+
+    // 2. 分析代課後的最高連續上課節數
+    const maxConsec = calcMaxConsecutive(dynamicSlots, origPeriod);
+
+    let score = 100;
+    const badges = [];
+
+    // 權重 1: 同領域學科
+    const candSubj = roster[candTeacher]?.subject || '';
+    if (candSubj && origTeacherSubject && (candSubj.includes(origTeacherSubject) || origTeacherSubject.includes(candSubj))) {
+      score += 50;
+      badges.push({ text: '同領域學科★', bg: 'bg-emerald-100 text-emerald-800' });
+    }
+
+    // 權重 2: 同班任課教師
+    const teachesSameClass = matrix.some(c => c.teacher === candTeacher && c.classId === origClassId);
+    if (teachesSameClass) {
+      score += 30;
+      badges.push({ text: `${origClassId}任課`, bg: 'bg-indigo-100 text-indigo-800' });
+    }
+
+    // 權重 3: 職務身分
+    const candTitle = roster[candTeacher]?.title || '專任教師';
+    if (candTitle.includes('專任')) {
+      score += 20;
+      badges.push({ text: '專任', bg: 'bg-blue-100 text-blue-800' });
+    } else if (candTitle.includes('導師')) {
+      score += 10;
+      badges.push({ text: '導師', bg: 'bg-purple-100 text-purple-800' });
+    } else {
+      score += 5;
+      badges.push({ text: '行政', bg: 'bg-amber-100 text-amber-800' });
+    }
+
+    // 權重 4: 疲勞連堂懲罰
+    if (maxConsec >= 4) {
+      score -= 60;
+      badges.push({ text: '連4堂⚠️', bg: 'bg-rose-100 text-rose-800 font-bold' });
+    } else if (maxConsec === 3) {
+      score -= 30;
+      badges.push({ text: '連3堂⚠️', bg: 'bg-amber-100 text-amber-800 font-bold' });
+    } else {
+      badges.push({ text: '無連堂', bg: 'bg-teal-50 text-teal-800' });
+    }
+
+    candidates.push({
+      teacher: candTeacher,
+      title: candTitle,
+      score: score,
+      badges: badges,
+      maxConsec: maxConsec,
+      dynamicSlots: dynamicSlots,
+      targetSlot: origPeriod
+    });
+  });
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  if (countHint) {
+    countHint.textContent = `(該時段共 ${candidates.length} 位同仁為完全空堂)`;
+  }
+
+  if (candidates.length === 0) {
+    listEl.innerHTML = '<div class="col-span-full p-4 text-center text-amber-800 bg-amber-50 rounded-xl border border-amber-200 text-xs">⚠️ 該時段全校同仁皆有排課或已有代課行程，暫無可用空堂人選。請洽教務組長專案調度！</div>';
+    return;
+  }
+
+  let cardsHtml = '';
+  candidates.forEach(r => {
+    // 方案 A 橫向 8 節全景彩色進度條
+    let miniBarHtml = '<div class="flex items-center gap-0.5 w-full justify-between pt-1 select-none">';
+
+    // 上午 1 ~ 4 節
+    miniBarHtml += '<div class="flex items-center gap-0.5">';
+    for (let p = 1; p <= 4; p++) {
+      const isTarget = (p === r.targetSlot);
+      const slotVal = r.dynamicSlots[p];
+      if (isTarget) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★代課點">★代</div>`;
+      } else if (slotVal) {
+        const cName = slotVal.split(' ')[0] || '課';
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+      } else {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+      }
+    }
+    miniBarHtml += '</div>';
+
+    miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+    // 下午 5 ~ 7 節
+    miniBarHtml += '<div class="flex items-center gap-0.5">';
+    for (let p = 5; p <= 7; p++) {
+      const isTarget = (p === r.targetSlot);
+      const slotVal = r.dynamicSlots[p];
+      if (isTarget) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★代課點">★代</div>`;
+      } else if (slotVal) {
+        const cName = slotVal.split(' ')[0] || '課';
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
+      } else {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第${p}節：空堂">空</div>`;
+      }
+    }
+    miniBarHtml += '</div>';
+
+    miniBarHtml += '<span class="text-slate-300 text-[10px]">|</span>';
+
+    // 第 8 節
+    const isTarget8 = (r.targetSlot === 8);
+    const slotVal8 = r.dynamicSlots[8];
+    if (isTarget8) {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第8節：★代課點">★8</div>`;
+    } else if (slotVal8) {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-purple-900 text-purple-100 font-bold text-[8px] flex items-center justify-center" title="第8節課輔">輔</div>`;
+    } else {
+      miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-100 text-slate-400 text-[9px] flex items-center justify-center font-mono" title="第8節：空堂">空</div>`;
+    }
+
+    miniBarHtml += '</div>';
+
+    const badgesHtml = r.badges.map(b => `<span class="text-[9px] px-1.5 py-0.2 rounded ${b.bg}">${b.text}</span>`).join(' ');
+
+    cardsHtml += `
+      <div class="bg-white p-3 rounded-xl border ${r.maxConsec >= 4 ? 'border-rose-200 bg-rose-50/20' : (r.maxConsec === 3 ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200')} shadow-2xs hover:border-emerald-400 transition space-y-1.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <span class="text-xs font-black text-slate-900">${r.teacher} 老師</span>
+            <span class="text-[10px] text-slate-500">(${r.title})</span>
+          </div>
+          <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+            第 ${r.targetSlot} 節【空堂可代】
+          </span>
+        </div>
+
+        ${miniBarHtml}
+
+        <div class="flex items-center justify-between pt-1">
+          <div class="flex items-center gap-1 flex-wrap">
+            ${badgesHtml}
+          </div>
+          <button type="button" onclick="applySubCandidate('${r.teacher}')" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-2xs transition cursor-pointer">
+            指定代課 ➔
+          </button>
+        </div>
+      </div>
+    `;
+  });
+
+  listEl.innerHTML = cardsHtml;
+}
+
+function applySubCandidate(teacherName) {
+  const targetSel = document.getElementById('subTargetTeacher');
+  if (targetSel) {
+    targetSel.value = teacherName;
+    targetSel.classList.add('ring-2', 'ring-emerald-500');
+    setTimeout(() => targetSel.classList.remove('ring-2', 'ring-emerald-500'), 1200);
+  }
+}
+
+function setQuickSubReason(text) {
+  const reasonInput = document.getElementById('subReason');
+  if (reasonInput) {
+    reasonInput.value = text;
+    reasonInput.focus();
+  }
+}
+
+// 處理送出自辦代課登記
+async function handleAddSubSubmit(e) {
+  e.preventDefault();
+
+  const currentUser = window.currentUser || { role: 'guest' };
+  if (currentUser.role === 'guest') {
+    alert('⚠️ 請先以教師或課務組長身分登入後再進行代課登記！');
+    if (typeof openLoginModal === 'function') openLoginModal();
+    return;
+  }
+
+  const origTeacher = document.getElementById('subOrigTeacher')?.value.trim();
+  const dayOpt = document.getElementById('subOrigDay')?.selectedOptions[0];
+  const rocDate = dayOpt?.dataset.roc || '';
+  const dayOfWeek = parseInt(document.getElementById('subOrigDay')?.value, 10) || 1;
+  const courseVal = document.getElementById('subOrigCourseSelect')?.value;
+
+  const subTeacher = document.getElementById('subTargetTeacher')?.value.trim();
+  const feeType = document.getElementById('subFeeType')?.value;
+  const docNo = document.getElementById('subDocNo')?.value.trim();
+  const reason = document.getElementById('subReason')?.value.trim();
+
+  if (!courseVal) {
+    alert('⚠️ 委託教師在該日無排定課堂，無法委託代課！請換日期。');
+    return;
+  }
+
+  if (!subTeacher) {
+    alert('⚠️ 請先指定一位受託代課教師！');
+    return;
+  }
+
+  if (origTeacher === subTeacher) {
+    alert('❌ 【排代邏輯錯誤】：委託教師與代課教師不能為同一人！');
+    return;
+  }
+
+  const [origPeriodStr, origClassId, origSubject] = courseVal.split('|');
+  const origPeriod = parseInt(origPeriodStr, 10);
+
+  // 1. 檢核受託人該節是否真的是完全空堂 (防幽靈分身排課)
+  const dynamicSlots = getTeacherDynamicSlotsOnDate(subTeacher, rocDate, dayOfWeek);
+  if (dynamicSlots[origPeriod] !== null) {
+    alert(`❌ 【撞堂阻斷】：【${subTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已經排有課堂或代課任務，無法再接代課！`);
+    return;
+  }
+
+  // 2. 檢核該課堂是否已被重複委託 (防一課雙委託)
+  const allTasks = window.appData?.tasks || [];
+  const isAlreadyDelegated = allTasks.some(t => 
+    String(t.date).trim() === String(rocDate).trim() && 
+    Number(t.period) === origPeriod && 
+    t.origTeacher === origTeacher
+  );
+  if (isAlreadyDelegated) {
+    alert(`❌ 【課堂已排代】：【${origTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已經委託排代，不可重複委託！`);
+    return;
+  }
+
+  // 3. 身分驗證 (非組長需比對委託人本人 PIN)
+  const isAdmin = currentUser.role === 'admin';
+  if (!isAdmin) {
+    if (currentUser.teacherName !== origTeacher) {
+      alert(`❌ 權限不符：您目前登入身分為【${currentUser.teacherName}】，無法代表【${origTeacher} 老師】委託代課！`);
+      return;
+    }
+
+    const inputPin = window.prompt(`🔑 請輸入【${origTeacher} 老師】的密碼以確認送出代課委託：`);
+    if (inputPin === null) return;
+
+    const roster = window.TEACHER_ROSTER || {};
+    const correctPin = String(roster[origTeacher]?.password || '1234').trim();
+    if (String(inputPin).trim() !== correctPin) {
+      alert('❌ 密碼不正確！代課委託未送出。');
+      return;
+    }
+  }
+
+  const roster = window.TEACHER_ROSTER || {};
+  const isPublicFee = (feeType === '公假代課');
+  const hourlyRate = isPublicFee ? 455 : 0;
+
+  // 4. 建立標準 tasks 母表物件 (16 欄架構)
+  const newTask = {
+    id: 'TASK_' + Date.now().toString(36).toUpperCase(),
+    semester: '115-1',
+    feeType: feeType,
+    subTeacher: subTeacher,
+    subTitle: roster[subTeacher]?.title || '專任教師',
+    docNo: docNo || '',
+    date: rocDate,
+    period: origPeriod,
+    classId: origClassId,
+    subject: origSubject,
+    hours: 1,
+    hourlyRate: hourlyRate,
+    homeroomFee: 0,
+    totalAmount: hourlyRate,
+    origTeacher: origTeacher,
+    reason: reason,
+    calendarStatus: '未同步',
+    classPeriod: `${origClassId}/${origPeriod}`
+  };
+
+  if (!window.appData) window.appData = { tasks: [] };
+  if (!Array.isArray(window.appData.tasks)) window.appData.tasks = [];
+  window.appData.tasks.unshift(newTask);
+
+  try {
+    localStorage.setItem('feisha_tasks_115_1', JSON.stringify(window.appData.tasks));
+  } catch (err) {}
+
+  // 5. 即時更新代課清冊、推薦看板與動態課表
+  renderSubstitutesTable();
+  updateSubOrigCourseOptions();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+  if (typeof renderTasksTable === 'function') renderTasksTable();
+
+  // 6. 同步至 Google 試算表 tasks 分頁
+  syncTaskToCloud(newTask);
+
+  document.getElementById('subReason').value = '';
+  document.getElementById('subDocNo').value = '';
+  alert(`✅ 代課委託已成功登記！\n【${origTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已由【${subTeacher} 老師】接手代課。\n全校課表已即時連動更新！`);
+}
+
+// 渲染自辦代課審計清冊
+function renderSubstitutesTable() {
+  const tbody = document.getElementById('substitutesTbody');
+  const emptyHint = document.getElementById('substitutesEmptyHint');
+  if (!tbody) return;
+
+  const allTasks = window.appData?.tasks || [];
+  const currentUser = window.currentUser || { role: 'guest' };
+  const isAdmin = currentUser.role === 'admin';
+  const teacherName = currentUser.teacherName;
+
+  // 過濾自辦代課 (有 origTeacher 者)
+  const selfTasks = allTasks.filter(t => t.origTeacher && t.origTeacher.trim().length > 0);
+
+  if (selfTasks.length === 0) {
+    tbody.innerHTML = '';
+    if (emptyHint) emptyHint.classList.remove('hidden');
+    return;
+  }
+
+  if (emptyHint) emptyHint.classList.add('hidden');
+
+  let html = '';
+  selfTasks.forEach((t, idx) => {
+    const canCancel = (isAdmin || (currentUser.role === 'teacher' && t.origTeacher === teacherName));
+    const isPublic = (t.feeType === '公假代課');
+
+    html += `
+      <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
+        <td class="py-2.5 px-3 font-bold text-slate-800">
+          ${t.origTeacher}
+        </td>
+        <td class="py-2.5 px-3 font-mono font-semibold">
+          ${t.date} 第${t.period}節
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
+            ${t.classId} ${t.subject}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 text-center font-bold text-emerald-800">
+          ${t.subTeacher}
+        </td>
+        <td class="py-2.5 px-3">
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${isPublic ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-700'}">
+            ${t.feeType}
+          </span>
+        </td>
+        <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600">
+          ${t.docNo || '無'}
+        </td>
+        <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${t.reason || ''}">
+          ${t.reason || '無'}
+        </td>
+        <td class="py-2.5 px-3 text-center">
+          ${canCancel ? `
+            <button onclick="handleCancelSub('${t.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
+              撤銷
+            </button>
+          ` : `
+            <span class="text-slate-400 text-[11px]">無權限</span>
+          `}
+        </td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+// 處理撤銷代課
+async function handleCancelSub(taskIdOrIndex) {
+  const currentUser = window.currentUser || { role: 'guest' };
+  const isAdmin = currentUser.role === 'admin';
+  const allTasks = window.appData?.tasks || [];
+
+  const targetIdx = allTasks.findIndex(t => t.id === taskIdOrIndex || String(t) === String(taskIdOrIndex));
+  const targetTask = targetIdx > -1 ? allTasks[targetIdx] : allTasks[taskIdOrIndex];
+
+  if (!targetTask) {
+    alert('找不到該筆代課紀錄！');
+    return;
+  }
+
+  if (!isAdmin && targetTask.origTeacher !== currentUser.teacherName) {
+    alert('❌ 您只能撤銷由您本人發起的代課委託！');
+    return;
+  }
+
+  if (!isAdmin) {
+    const inputPin = window.prompt(`🔑 請輸入【${currentUser.teacherName} 老師】的密碼以確認撤銷代課：`);
+    if (inputPin === null) return;
+    const roster = window.TEACHER_ROSTER || {};
+    const correctPin = String(roster[currentUser.teacherName]?.password || '1234').trim();
+    if (String(inputPin).trim() !== correctPin) {
+      alert('❌ 密碼不正確！撤銷失敗。');
+      return;
+    }
+  } else {
+    if (!window.confirm(`確定要以課務組長權限撤銷【${targetTask.origTeacher}】委託【${targetTask.subTeacher}】的這筆代課嗎？`)) {
+      return;
+    }
+  }
+
+  // 自清冊中移除
+  if (targetIdx > -1) {
+    allTasks.splice(targetIdx, 1);
+  } else {
+    allTasks.splice(taskIdOrIndex, 1);
+  }
+
+  try {
+    localStorage.setItem('feisha_tasks_115_1', JSON.stringify(allTasks));
+  } catch (err) {}
+
+  renderSubstitutesTable();
+  updateSubOrigCourseOptions();
+  if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+  if (typeof renderTasksTable === 'function') renderTasksTable();
+
+  alert('✅ 該筆代課已成功撤銷，課表已立即還原為原任課狀態！');
+}
+
+function syncTaskToCloud(taskData) {
+  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
+  if (!apiUrl || !apiUrl.startsWith('http')) return;
+
+  fetch(apiUrl, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'batchSyncTasks',
+      tasks: [taskData]
+    })
+  }).catch(err => console.warn('同步代課至雲端受阻：', err));
+}
+
+function syncSwapToCloud(swapData) {
+  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
+  if (!apiUrl || !apiUrl.startsWith('http')) return;
+
+  fetch(apiUrl, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'addSwap',
+      swapData: swapData
+    })
+  }).catch(err => console.warn('同步調課至雲端時連線受阻：', err));
+}
+
+// 註冊至全域 window
+window.switchModule3SubTab = switchModule3SubTab;
+
+// 調課 (Swap)
+window.initSwapFormControls = initSwapFormControls;
+window.updateOrigDayOptions = updateOrigDayOptions;
+window.updateTargetDayOptions = updateTargetDayOptions;
+window.updateOrigCourseOptions = updateOrigCourseOptions;
+window.updateTargetCourseOptions = updateTargetCourseOptions;
+window.findAndRenderSwapRecommendations = findAndRenderSwapRecommendations;
+window.applySwapRecommendation = applySwapRecommendation;
+window.changeSwapCalendarMonth = changeSwapCalendarMonth;
+window.resetSwapCalendarToSelectedMonth = resetSwapCalendarToSelectedMonth;
+window.renderSwapCalendar = renderSwapCalendar;
+window.onCalendarDateClick = onCalendarDateClick;
+window.setQuickReason = setQuickReason;
 window.renderSwapsTable = renderSwapsTable;
 window.handleAddSwapSubmit = handleAddSwapSubmit;
-window.deleteSwapWithAuth = deleteSwapWithAuth;
-window.promptChangeTeacherPassword = promptChangeTeacherPassword;
+window.handleCancelSwap = handleCancelSwap;
+
+// 代課 (Substitute)
+window.initSubFormControls = initSubFormControls;
+window.updateSubOrigDayOptions = updateSubOrigDayOptions;
+window.updateSubOrigCourseOptions = updateSubOrigCourseOptions;
+window.updateSubTargetTeacherOptions = updateSubTargetTeacherOptions;
+window.findAndRenderSubRecommendations = findAndRenderSubRecommendations;
+window.applySubCandidate = applySubCandidate;
+window.setQuickSubReason = setQuickSubReason;
+window.handleAddSubSubmit = handleAddSubSubmit;
+window.renderSubstitutesTable = renderSubstitutesTable;
+window.handleCancelSub = handleCancelSub;
+
+window.getTeacherDynamicSlotsOnDate = getTeacherDynamicSlotsOnDate;
+window.cleanCourseName = cleanCourseName;
