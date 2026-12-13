@@ -65,17 +65,26 @@ function closeMorningDigestModal() {
 /**
  * 將晨報檢視日期設為今日 (民國 7 碼格式，例如: 1151031)
  */
-function setDigestDateToday() {
+function setDigestDateByOffset(dayOffset = 0) {
   const input = document.getElementById('digestDateInput');
   if (!input) return;
 
-  const today = new Date();
-  const rocYear = today.getFullYear() - 1911;
-  const monthStr = String(today.getMonth() + 1).padStart(2, '0');
-  const dayStr = String(today.getDate()).padStart(2, '0');
+  const target = new Date();
+  target.setDate(target.getDate() + dayOffset);
+  const rocYear = target.getFullYear() - 1911;
+  const monthStr = String(target.getMonth() + 1).padStart(2, '0');
+  const dayStr = String(target.getDate()).padStart(2, '0');
 
   input.value = `${rocYear}${monthStr}${dayStr}`;
   generateMorningDigestText();
+}
+
+function setDigestDateToday() {
+  setDigestDateByOffset(0);
+}
+
+function setDigestDateTomorrow() {
+  setDigestDateByOffset(1);
 }
 
 // ==========================================
@@ -117,10 +126,11 @@ function generateMorningDigestText() {
     return pA - pB;
   });
 
-  // 3. 檢索當日互調課清單 (appData.swaps)
+  // 3. 檢索當日生效中之互調課清單 (排除已作廢)
   const allSwaps = window.appData ? window.appData.swaps : [];
-  const todaysSwaps = allSwaps.filter(s => 
-    String(s.origDate).trim() === targetDate || String(s.targetDate).trim() === targetDate
+  const todaysSwaps = allSwaps.filter(s =>
+    s.status !== '已作廢' &&
+    (String(s.origDate).trim() === targetDate || String(s.targetDate).trim() === targetDate)
   );
 
   // 4. 取得當前設定之提醒分鐘數
@@ -140,13 +150,16 @@ function generateMorningDigestText() {
       reportText += `📋【今日公課排代課堂】(共 ${todaysTasks.length} 堂)：\n\n`;
 
       todaysTasks.forEach((task, idx) => {
-        const isHomeroom = Number(task.homeroomFee) > 0;
+        const isHomeroom = Number(task.homeroomFee) > 0 || String(task.classPeriod || '').includes('代導');
         const periodDisplay = task.classPeriod || `第 ${task.period} 節`;
         const subjectDisplay = task.subject || '課務';
+        const leaveLabel = typeof normalizeLeaveType === 'function'
+          ? normalizeLeaveType(task.feeType, task.reason)
+          : (task.feeType || '公假');
 
-        reportText += `${idx + 1}. [${periodDisplay}] ${task.subTeacher} 老師\n`;
+        reportText += `${idx + 1}. [${periodDisplay}] ${task.subTeacher} 老師（${leaveLabel}）\n`;
         reportText += `   • 授課科目：${subjectDisplay}\n`;
-        reportText += `   • 原任教師：${task.origTeacher} 老師 (${task.reason})\n`;
+        reportText += `   • 原任教師：${task.origTeacher || '無'} 老師 (${task.reason || '無'})\n`;
 
         if (isHomeroom) {
           reportText += `   • ⚠️ 代理導師：包含全日班級整潔、秩序與出缺席代理責任\n`;
@@ -172,8 +185,12 @@ function generateMorningDigestText() {
 
     // --- 區塊 C: 課前提醒備忘 ---
     reportText += `------------------------------------\n`;
-    if (reminderMinutes > 0) {
-      reportText += `🔔 課前提醒：上述所有排代行程已自動同步至「學校共同日曆」，並將於上課前 ${reminderMinutes} 分鐘發出提醒鈴響，請授課同仁留意授課時段！\n`;
+    const calCfg = typeof getCalendarConfig === 'function' ? getCalendarConfig() : {};
+    const remMode = calCfg.reminderMode || 'fixed_0800';
+    if (remMode === 'fixed_0800') {
+      reportText += `🔔 日曆提醒：上述所有排代與調課行程已同步至「學校共同日曆」並發送邀請通知，手機將於當日早上 08:00 發出提醒，請授課同仁留意！\n`;
+    } else if (Number(remMode) > 0) {
+      reportText += `🔔 課前提醒：上述所有排代行程已同步至「學校共同日曆」，並將於上課前 ${remMode} 分鐘發出提醒鈴響，請授課同仁留意授課時段！\n`;
     } else {
       reportText += `🔔 課前提醒：請各位代課同仁準時至各班授課，謝謝大家的行政協同與辛勞協助！\n`;
     }
@@ -192,7 +209,7 @@ function generateMorningDigestText() {
 /**
  * 複製晨報純文字至剪貼簿
  */
-function copyDigestText() {
+async function copyDigestText() {
   const textarea = document.getElementById('digestTextContent');
   if (!textarea) return;
 
@@ -202,10 +219,17 @@ function copyDigestText() {
     return;
   }
 
-  if (typeof copyToClipboard === 'function') {
-    copyToClipboard(content);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(content);
+    } else if (typeof copyToClipboard === 'function') {
+      copyToClipboard(content);
+    } else {
+      textarea.select();
+      document.execCommand('copy');
+    }
     alert('📋 今日代課晨報已成功複製到剪貼簿！可直接切換至 LINE 貼上。');
-  } else {
+  } catch (err) {
     textarea.select();
     document.execCommand('copy');
     alert('📋 今日代課晨報已複製！');
@@ -242,6 +266,7 @@ window.updateReminderSetting = updateReminderSetting;
 window.openMorningDigestModal = openMorningDigestModal;
 window.closeMorningDigestModal = closeMorningDigestModal;
 window.setDigestDateToday = setDigestDateToday;
+window.setDigestDateTomorrow = setDigestDateTomorrow;
 window.generateMorningDigestText = generateMorningDigestText;
 window.copyDigestText = copyDigestText;
 window.shareDigestToLine = shareDigestToLine;

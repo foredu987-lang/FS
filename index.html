@@ -6,37 +6,95 @@
   <title>雲林縣立飛沙國民中學 115-1 課務排代、調課與月結管理系統</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
+    @page {
+      size: A4 landscape;
+      margin: 10mm;
+    }
+    .print-only { display: none; }
     @media print {
       .no-print, aside, #authStatusContainer, .modal-overlay { display: none !important; }
-      body { background: white !important; color: black !important; padding: 0 !important; }
-      .tab-content { display: block !important; }
-      #module1, #module2, #module3, #module4, #module6 { display: none !important; }
-      #module5 { display: block !important; border: none !important; box-shadow: none !important; }
+      .print-only { display: block !important; }
+      body { background: white !important; color: black !important; padding: 0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      main { padding: 0 !important; overflow: visible !important; min-height: auto !important; }
+      .tab-content.hidden { display: none !important; }
+      .tab-content:not(.hidden) { display: block !important; border: none !important; box-shadow: none !important; }
+      .tab-content > div { border: none !important; box-shadow: none !important; padding: 0 !important; }
+      table { page-break-inside: auto; }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; page-break-inside: avoid; }
     }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* 桌機版側邊欄收合狀態 (僅顯示圖示列) */
+    @media (min-width: 1024px) {
+      #mainSidebar.sidebar-collapsed { width: 4.5rem !important; padding-left: 0.625rem; padding-right: 0.625rem; }
+      #mainSidebar.sidebar-collapsed .sidebar-label,
+      #mainSidebar.sidebar-collapsed #authStatusContainer,
+      #mainSidebar.sidebar-collapsed #sidebarBrandText,
+      #mainSidebar.sidebar-collapsed #sidebarVersionLabel { display: none !important; }
+      #mainSidebar.sidebar-collapsed .tab-btn,
+      #mainSidebar.sidebar-collapsed #sidebarMorningBtn { justify-content: center; padding-left: 0.5rem; padding-right: 0.5rem; }
+      #mainSidebar.sidebar-collapsed #sidebarHeaderRow { flex-direction: column; gap: 0.5rem; align-items: center; }
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 antialiased font-sans min-h-screen">
 
+  <!-- 手機／平板頂部導覽列 (小於 lg 顯示) -->
+  <header class="lg:hidden sticky top-0 z-30 bg-slate-900 text-white px-3 py-2.5 flex items-center justify-between shadow-md border-b border-slate-800 no-print">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <button type="button" onclick="toggleMobileSidebar()" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center text-lg font-bold transition cursor-pointer flex-shrink-0" aria-label="開啟功能選單">
+        ☰
+      </button>
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-sm font-black flex-shrink-0">飛</div>
+        <div class="min-w-0">
+          <div class="text-xs font-black tracking-wide truncate">飛沙國中 課務排代系統</div>
+          <div id="mobileRoleBadge" class="text-[10px] text-slate-400 truncate">一般訪客模式</div>
+        </div>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5 flex-shrink-0">
+      <button type="button" onclick="openMorningDigestModal()" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 text-[11px] font-bold transition cursor-pointer">
+        🌅 晨報
+      </button>
+      <button type="button" onclick="openLoginModal()" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer">
+        🔑 登入
+      </button>
+    </div>
+  </header>
+
+  <!-- 手機抽屜遮罩層 -->
+  <div id="mobileSidebarBackdrop" onclick="closeMobileSidebar()" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 lg:hidden no-print"></div>
+
   <div class="flex min-h-screen">
-    <!-- ==================== 左側固定側邊欄 (Sidebar) ==================== -->
-    <aside class="w-64 lg:w-72 bg-slate-900 text-white flex-shrink-0 flex flex-col justify-between p-4 sticky top-0 h-screen no-print border-r border-slate-800 shadow-xl z-30">
+    <!-- ==================== 左側固定側邊欄 (桌機可收合 / 手機滑出抽屜) ==================== -->
+    <aside id="mainSidebar" class="fixed lg:sticky top-0 left-0 z-50 lg:z-30 h-screen w-64 lg:w-68 bg-slate-900 text-white flex-shrink-0 flex flex-col justify-between p-4 no-print border-r border-slate-800 shadow-xl transform -translate-x-full lg:translate-x-0 transition-all duration-200 ease-out">
       
       <!-- 上半部：校徽、校名與身分卡片 -->
       <div class="space-y-4">
-        <!-- 校名標題 -->
-        <div class="flex items-center gap-3 pb-3 border-b border-slate-800">
-          <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-xl font-black shadow-md shadow-indigo-500/30 flex-shrink-0">
-            飛
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <h1 class="text-sm font-black tracking-wide text-white truncate">飛沙國民中學</h1>
-              <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-500/30 text-indigo-300 border border-indigo-400/30 font-bold">115-1</span>
+        <!-- 校名標題 ＋ 收合按鈕 -->
+        <div id="sidebarHeaderRow" class="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-xl font-black shadow-md shadow-indigo-500/30 flex-shrink-0">
+              飛
             </div>
-            <p class="text-[11px] text-slate-400 truncate">課務排代與月結管理系統</p>
+            <div id="sidebarBrandText" class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <h1 class="text-sm font-black tracking-wide text-white truncate">飛沙國民中學</h1>
+                <span class="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-500/30 text-indigo-300 border border-indigo-400/30 font-bold">115-1</span>
+              </div>
+              <p class="text-[11px] text-slate-400 truncate">課務排代與月結管理系統</p>
+            </div>
           </div>
+          <!-- 桌機收合/展開按鈕 -->
+          <button type="button" id="desktopSidebarToggleBtn" onclick="toggleDesktopSidebar()" class="hidden lg:flex w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white items-center justify-center text-xs font-bold transition cursor-pointer flex-shrink-0" title="收合／展開側邊欄">
+            ◀
+          </button>
+          <!-- 手機關閉抽屜按鈕 -->
+          <button type="button" onclick="closeMobileSidebar()" class="lg:hidden w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs font-bold transition cursor-pointer flex-shrink-0" title="關閉選單">
+            ✕
+          </button>
         </div>
 
         <!-- 身分授權狀態卡片 (由 RBAC 動態渲染) -->
@@ -47,46 +105,53 @@
         </div>
 
         <!-- 模組垂直導航選單 (RBAC 動態控制顯隱) -->
-        <nav id="mainNavContainer" class="space-y-1.5 pt-1 overflow-y-auto max-h-[calc(100vh-280px)]">
-          <button id="tab-module1" onclick="switchTab('module1')" class="tab-btn w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white shadow-sm transition cursor-pointer">
+        <nav id="mainNavContainer" class="space-y-1.5 pt-1 overflow-y-auto max-h-[calc(100vh-300px)]">
+          <button id="tab-module1" onclick="switchTab('module1')" title="動態課表網格" class="tab-btn w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 text-white shadow-sm transition cursor-pointer">
             <span class="text-base">📅</span>
-            <span>動態課表網格</span>
+            <span class="sidebar-label truncate">動態課表網格</span>
           </button>
           
-          <button id="tab-module3" onclick="switchTab('module3')" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
+          <button id="tab-module3" onclick="switchTab('module3')" title="同仁自辦調代課" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
             <span class="text-base">🔄</span>
-            <span>同仁自辦調代課</span>
+            <span class="sidebar-label truncate">同仁自辦調代課</span>
           </button>
 
-          <button id="tab-module2" onclick="switchTab('module2'); if(typeof renderTasksTable==='function') renderTasksTable();" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
+          <button id="tab-module2" onclick="switchTab('module2'); if(typeof renderTasksTable==='function') renderTasksTable();" title="標準 12 欄清冊" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
             <span class="text-base">📑</span>
-            <span>標準 12 欄清冊</span>
+            <span class="sidebar-label truncate">標準 12 欄清冊</span>
           </button>
 
-          <button id="tab-module4" onclick="switchTab('module4'); if(typeof initMatrixModule==='function') initMatrixModule();" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
+          <button id="tab-module4" onclick="switchTab('module4'); if(typeof initMatrixModule==='function') initMatrixModule();" title="智慧排代矩陣" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
             <span class="text-base">🎯</span>
-            <span>智慧排代矩陣</span>
+            <span class="sidebar-label truncate">智慧排代矩陣</span>
           </button>
 
-          <button id="tab-module5" onclick="switchTab('module5')" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
+          <button id="tab-module5" onclick="switchTab('module5')" title="月結公文核銷" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
             <span class="text-base">💰</span>
-            <span>月結公文核銷</span>
+            <span class="sidebar-label truncate">月結公文核銷</span>
           </button>
 
-          <button id="tab-module6" onclick="switchTab('module6')" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
+          <button id="tab-module6" onclick="switchTab('module6')" title="名冊與系統設定" class="tab-btn hidden w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer">
             <span class="text-base">⚙️</span>
-            <span>名冊與系統設定</span>
+            <span class="sidebar-label truncate">名冊與系統設定</span>
           </button>
+
+          <div class="pt-2 mt-2 border-t border-slate-800/80">
+            <button id="sidebarMorningBtn" type="button" onclick="openMorningDigestModal(); closeMobileSidebar();" title="08:00 LINE 課務晨報速發" class="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 transition cursor-pointer">
+              <span class="text-base">🌅</span>
+              <span class="sidebar-label truncate">08:00 課務晨報</span>
+            </button>
+          </div>
         </nav>
       </div>
 
       <!-- 下半部：系統連線狀態指示燈號 -->
       <div class="pt-3 border-t border-slate-800/80 text-[11px] text-slate-400 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="cloudStatusText">系統端點已定錨</span>
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0"></span>
+          <span id="cloudStatusText" class="sidebar-label truncate">系統端點已定錨</span>
         </div>
-        <span class="font-mono text-slate-500">v115.1</span>
+        <span id="sidebarVersionLabel" class="font-mono text-slate-500">v115.1</span>
       </div>
     </aside>
 
@@ -115,6 +180,9 @@
             </div>
             <select id="targetSelect" onchange="renderScheduleGrid()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs sm:text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 bg-white shadow-2xs cursor-pointer">
             </select>
+            <button type="button" onclick="openMorningDigestModal()" class="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer">
+              🌅 課務晨報
+            </button>
             <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer">
               🖨️ 列印課表
             </button>
@@ -133,6 +201,12 @@
           <div class="flex items-center gap-2 flex-wrap" id="cardOverloadPeriodsList"></div>
         </div>
 
+        <!-- 課表列印專用抬頭 (僅列印時顯示) -->
+        <div class="print-only text-center pb-3 mb-2 border-b border-slate-300">
+          <h2 class="text-lg font-black text-slate-900 tracking-wide">雲林縣立飛沙國民中學 115學年度第1學期 動態課表</h2>
+          <p id="schedulePrintSubTitle" class="text-xs font-bold text-slate-700 mt-1"></p>
+        </div>
+
         <!-- 課表格網主體 (table-fixed 模式確保每日絕對等寬) -->
         <div class="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
           <div class="overflow-x-auto">
@@ -144,7 +218,7 @@
         </div>
 
         <!-- 圖例說明 -->
-        <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-4 text-xs text-slate-500 no-print">
+        <div class="bg-white rounded-xl border border-slate-200 p-3 flex flex-wrap items-center gap-3 text-xs text-slate-500 no-print">
           <span class="font-bold text-slate-700">課堂圖例：</span>
           <div class="flex items-center gap-1.5">
             <span class="w-3.5 h-3.5 rounded-sm border border-slate-300 bg-white"></span>
@@ -154,9 +228,13 @@
             <span class="w-3.5 h-3.5 rounded-sm border border-amber-300 bg-amber-100 text-[10px] text-amber-900 font-black flex items-center justify-center">⚡</span>
             <span class="font-bold text-amber-800">兼課超鐘點</span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <span class="w-3.5 h-3.5 rounded-sm border border-emerald-300 bg-emerald-100"></span>
-            <span class="font-bold text-emerald-800">公費代課派代</span>
+          <div class="flex items-center gap-1">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-900 border border-rose-300">特專</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-900 border border-sky-300">般專</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-300">身心</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">病假</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">公假</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-800 border border-slate-300">其它</span>
           </div>
           <div class="flex items-center gap-1.5">
             <span class="w-3.5 h-3.5 rounded-sm border border-indigo-300 bg-indigo-100"></span>
@@ -461,21 +539,28 @@
                     <label class="block text-[11px] font-bold text-slate-600 mb-0.5">受託代課教師：</label>
                     <select id="subTargetTeacher" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white cursor-pointer" required></select>
                   </div>
-                  <div class="grid grid-cols-2 gap-2">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-0.5">鐘點費用類別：</label>
-                      <select id="subFeeType" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white cursor-pointer">
-                        <option value="公假代課">公假代課 (公費 $455)</option>
-                        <option value="私人課務自理">私人課務自理 (自付)</option>
+                      <label class="block text-[11px] font-bold text-slate-600 mb-0.5">假別分類：<span id="subFeeRoleHint" class="text-[10px] text-rose-600 font-normal"></span></label>
+                      <select id="subFeeType" onchange="onSubFeeTypeChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white cursor-pointer">
                       </select>
                     </div>
                     <div>
-                      <label class="block text-[11px] font-bold text-slate-600 mb-0.5">核准文號 (公假必填)：</label>
-                      <input type="text" id="subDocNo" placeholder="如：府教特字第11500123號" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white">
+                      <label id="subDocNoLabel" class="block text-[11px] font-bold text-slate-600 mb-0.5">核准文號：</label>
+                      <input type="text" id="subDocNo" placeholder="如：府教特字第11500123號" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono bg-white">
                     </div>
                   </div>
                   <div>
-                    <label class="block text-[11px] font-bold text-slate-600 mb-0.5">代課事由：</label>
+                    <label class="block text-[11px] font-bold text-indigo-800 mb-0.5">鐘點單價 ($) <span id="subRateRoleHint" class="text-[10px] text-indigo-500 font-normal">依假別與節次自動帶入</span>：</label>
+                    <div class="flex items-center gap-1.5">
+                      <input type="number" id="subHourlyRate" value="455" min="0" step="1" class="w-28 px-2.5 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50/40 text-xs font-mono font-bold text-indigo-950" required>
+                      <button type="button" id="subRateRegularBtn" onclick="applyQuickRate('subHourlyRate', 'regular')" class="px-2.5 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="帶入日間基準單價">日間公費</button>
+                      <button type="button" id="subRateEighthBtn" onclick="applyQuickRate('subHourlyRate', 'eighth')" class="px-2.5 py-1.5 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="帶入第8節單價">第8節</button>
+                      <button type="button" id="subRateZeroBtn" onclick="applyQuickRate('subHourlyRate', 'zero')" class="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="設為自理 $0">自理 $0</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-600 mb-0.5">代課事由 <span class="text-[10px] text-slate-400 font-normal">(專案類請將專案名稱寫入事由)</span>：</label>
                     <input type="text" id="subReason" placeholder="請填寫差假事由..." class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white" required>
                   </div>
                 </div>
@@ -485,10 +570,11 @@
               <div class="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="text-[11px] font-bold text-slate-500 mr-1">事由快捷：</span>
-                  <button type="button" onclick="setQuickSubReason('公差出席特教專業研習')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-emerald-100 hover:text-emerald-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">特教研習</button>
-                  <button type="button" onclick="setQuickSubReason('公假帶隊參加全縣語文競賽')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-emerald-100 hover:text-emerald-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">帶隊比賽</button>
-                  <button type="button" onclick="setQuickSubReason('配合教育處校務評鑑訪視')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-emerald-100 hover:text-emerald-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">校務評鑑</button>
-                  <button type="button" onclick="setQuickSubReason('突發個人事病假委託課務自理')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-emerald-100 hover:text-emerald-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">事病自理</button>
+                  <button type="button" onclick="setQuickSubReason('【一般專案】公差出席專業研習')" class="px-2 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-sky-900 text-[10px] font-bold transition cursor-pointer">一般專案</button>
+                  <button type="button" onclick="setQuickSubReason('教師申請身心調適假')" class="px-2 py-0.5 rounded bg-purple-100 hover:bg-purple-200 text-purple-900 text-[10px] font-bold transition cursor-pointer">身心調適</button>
+                  <button type="button" onclick="setQuickSubReason('身體不適請病假就醫')" class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold transition cursor-pointer">病假就醫</button>
+                  <button type="button" onclick="setQuickSubReason('公假帶隊參加全縣競賽')" class="px-2 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[10px] font-bold transition cursor-pointer">公假帶隊</button>
+                  <button type="button" onclick="setQuickSubReason('個人事假委託課務自理')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold transition cursor-pointer">其它自理</button>
                 </div>
                 <button type="submit" class="px-6 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition whitespace-nowrap cursor-pointer">
                   🔒 確認委託送出代課
@@ -583,12 +669,14 @@
             <div class="flex items-center gap-3 flex-wrap">
               <div class="flex items-center gap-1.5">
                 <span class="font-bold text-slate-700">假別篩選：</span>
-                <select onchange="onTasksFeeFilterChange(this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-xs cursor-pointer">
+                <select id="tasksFeeFilter" onchange="onTasksFeeFilterChange(this.value)" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-xs cursor-pointer">
                   <option value="all">全部假別</option>
-                  <option value="公假代課">公假代課 ($455)</option>
-                  <option value="公差派代">公差派代 ($455)</option>
-                  <option value="身心調適假">身心調適假 ($455)</option>
-                  <option value="私人課務自理">私人課務自理 (自付)</option>
+                  <option value="特殊專案">1. 特殊專案</option>
+                  <option value="一般專案(公假)">2. 一般專案(公假)</option>
+                  <option value="身心調適假">3. 身心調適假</option>
+                  <option value="病假">4. 病假</option>
+                  <option value="公假">5. 公假</option>
+                  <option value="其它">6. 其它</option>
                 </select>
               </div>
               <div class="flex items-center gap-1.5">
@@ -671,55 +759,98 @@
             <span class="text-[11px] text-slate-400 font-medium">選妥課堂與代課教師後點擊右方送出鍵</span>
           </div>
 
-          <!-- 請假課堂與代課設定格網 (5 欄響應式佈局) -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
-            <div>
-              <label class="block text-[11px] font-bold text-slate-700 mb-1">1. 請假教師：</label>
-              <select id="matrixLeaveTeacher" onchange="updateMatrixLeaveCourseOptions()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer" required></select>
+          <!-- 雙排分組設定區：第 1 排「請假課堂與代課教師」＋ 第 2 排「假別、單價與核准文號」 -->
+          <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs">
+            <!-- 第 1 排：4 欄（人與課） -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">1. 請假教師：</label>
+                <select id="matrixLeaveTeacher" onchange="updateMatrixLeaveCourseOptions()" class="w-full px-2.5 py-2 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer" required></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">2. 授課日期：</label>
+                <select id="matrixDaySelect" onchange="updateMatrixLeaveCourseOptions()" class="w-full px-2.5 py-2 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer"></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">3. 欲排代課堂：<span id="matrixRemainingCoursesBadge" class="text-[10px] font-bold text-indigo-600 ml-1"></span></label>
+                <select id="matrixLeaveCourse" onchange="onMatrixLeaveCourseChange()" class="w-full px-2.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50/50 font-bold text-indigo-950 cursor-pointer" required></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-emerald-800 mb-1">4. 受託代課教師：</label>
+                <select id="matrixSubTeacher" class="w-full px-2.5 py-2 rounded-lg border border-emerald-300 bg-emerald-50/60 font-bold text-emerald-950 cursor-pointer" required>
+                  <option value="">(請先選取欲排代之課堂)</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-700 mb-1">2. 授課日期：</label>
-              <select id="matrixDaySelect" onchange="updateMatrixLeaveCourseOptions()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer"></select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-700 mb-1">3. 欲排代課堂：</label>
-              <select id="matrixLeaveCourse" onchange="onMatrixLeaveCourseChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/50 font-bold text-indigo-950 cursor-pointer" required></select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-emerald-800 mb-1">4. 受託代課教師：</label>
-              <select id="matrixSubTeacher" class="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50/60 font-bold text-emerald-950 cursor-pointer" required>
-                <option value="">(請先選取欲排代之課堂)</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-[11px] font-bold text-slate-700 mb-1">5. 費用類別：</label>
-              <select id="matrixFeeType" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer">
-                <option value="公假代課">公假代課 (公款 $455)</option>
-                <option value="公差派代">公差派代 (公款 $455)</option>
-                <option value="身心調適假">身心調適假 (公款 $455)</option>
-                <option value="喪假/婚假/產假">喪假/婚假/產假 (公款 $455)</option>
-                <option value="私人課務自理">私人課務自理 (自付 $0)</option>
-              </select>
+
+            <!-- 第 2 排：3 欄（假別、單價與文號） -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2.5 border-t border-slate-200/80">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">5. 假別分類：</label>
+                <select id="matrixFeeType" onchange="onMatrixFeeTypeChange()" class="w-full px-2.5 py-2 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer">
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-indigo-800 mb-1">6. 鐘點單價 ($) <span class="text-[10px] font-normal text-indigo-600">可彈性輸入特殊價錢</span>：</label>
+                <div class="flex items-center gap-1.5">
+                  <input type="number" id="matrixHourlyRate" value="455" min="0" step="1" class="w-full min-w-[76px] px-2.5 py-2 rounded-lg border border-indigo-300 bg-indigo-50/40 font-mono font-bold text-indigo-950" required>
+                  <button type="button" onclick="applyQuickRate('matrixHourlyRate', 'regular')" class="px-2.5 py-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="帶入日間基準單價">日間</button>
+                  <button type="button" onclick="applyQuickRate('matrixHourlyRate', 'eighth')" class="px-2.5 py-2 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="帶入第8節基準單價">第8節</button>
+                  <button type="button" onclick="applyQuickRate('matrixHourlyRate', 'zero')" class="px-2.5 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold whitespace-nowrap cursor-pointer transition" title="設為自理 $0">$0</button>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">7. 核准文號：</label>
+                <input type="text" id="matrixDocNo" placeholder="如：府教特字第11500123號" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white">
+              </div>
             </div>
           </div>
 
-          <!-- 核准文號、事由與【確認送出按鈕】 -->
+          <!-- 導師請假專屬：一鍵補登當日代理導師費 (代導) 快捷列 -->
+          <div id="matrixHomeroomDispatchBar" class="hidden bg-amber-50/90 border border-amber-300 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-black text-amber-950">🏫 <span id="matrixHomeroomLabel">導師代理快捷</span></span>
+              <span id="matrixHomeroomStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-200 text-amber-950">尚未登記代導</span>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5">
+                <label for="matrixHomeroomSubTeacher" class="font-bold text-amber-900 whitespace-nowrap">代理導師：</label>
+                <select id="matrixHomeroomSubTeacher" class="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white font-bold text-xs cursor-pointer"></select>
+              </div>
+              <div class="flex items-center gap-1">
+                <label for="matrixHomeroomFeeInput" class="font-bold text-amber-900 whitespace-nowrap">代導費 ($)：</label>
+                <input type="number" id="matrixHomeroomFeeInput" value="143" min="0" step="1" class="w-20 px-2 py-1.5 rounded-lg border border-amber-300 bg-white font-mono font-bold text-amber-950 text-center">
+                <button type="button" onclick="document.getElementById('matrixHomeroomFeeInput').value=100" class="px-1.5 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer">100</button>
+                <button type="button" onclick="document.getElementById('matrixHomeroomFeeInput').value=143" class="px-1.5 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer">143</button>
+                <button type="button" onclick="document.getElementById('matrixHomeroomFeeInput').value=200" class="px-1.5 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold cursor-pointer">200</button>
+              </div>
+              <button type="button" onclick="dispatchHomeroomTaskFromMatrix()" class="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-2xs transition cursor-pointer whitespace-nowrap">
+                🏫 登記當日代導
+              </button>
+            </div>
+          </div>
+
+          <!-- 第 3 排：事由快捷、事由輸入與【確認送出按鈕】 -->
           <div class="space-y-2 pt-1">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="text-[11px] font-bold text-slate-500 mr-1">事由快捷選填：</span>
-              <button type="button" onclick="setQuickMatrixReason('公差出席全縣特教輔導團專業研習')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">研習公差</button>
-              <button type="button" onclick="setQuickMatrixReason('公假帶隊參加全縣國中英語朗讀競賽')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">帶隊比賽</button>
-              <button type="button" onclick="setQuickMatrixReason('配合教育處校務評鑑業務會勘訪視')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">校務評鑑</button>
-              <button type="button" onclick="setQuickMatrixReason('教師身體突發不適請病假就醫')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">病假就醫</button>
-              <button type="button" onclick="setQuickMatrixReason('家庭突發重大事由差假')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-indigo-100 hover:text-indigo-800 text-slate-700 text-[10px] font-bold transition cursor-pointer">事假委託</button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[11px] font-bold text-slate-500 mr-1">事由快捷選填：</span>
+                <button type="button" onclick="setQuickMatrixReason('【特殊專案】特教/專款補助計畫派代')" class="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 text-[10px] font-bold transition cursor-pointer">特殊專案</button>
+                <button type="button" onclick="setQuickMatrixReason('【一般專案】公差出席縣府專業研習')" class="px-2 py-0.5 rounded bg-sky-100 hover:bg-sky-200 text-sky-900 text-[10px] font-bold transition cursor-pointer">一般專案</button>
+                <button type="button" onclick="setQuickMatrixReason('教師申請身心調適假')" class="px-2 py-0.5 rounded bg-purple-100 hover:bg-purple-200 text-purple-900 text-[10px] font-bold transition cursor-pointer">身心調適假</button>
+                <button type="button" onclick="setQuickMatrixReason('教師病假就醫（連請3日以上公費）')" class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 text-[10px] font-bold transition cursor-pointer">病假就醫</button>
+                <button type="button" onclick="setQuickMatrixReason('公假帶隊參加全縣競賽')" class="px-2 py-0.5 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[10px] font-bold transition cursor-pointer">公假帶隊</button>
+                <button type="button" onclick="setQuickMatrixReason('婚/喪/產假或個人事假委託')" class="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold transition cursor-pointer">其它假別</button>
+              </div>
+              <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 cursor-pointer select-none" title="勾選後送出派代會保留假別、文號與事由，直接跳至該師當日下一節待排課堂">
+                <input type="checkbox" id="matrixKeepFormCheck" checked class="accent-indigo-600 cursor-pointer">
+                <span>連派模式（保留假別／文號／事由，自動跳下一節）</span>
+              </label>
             </div>
             
             <div class="flex flex-col md:flex-row items-stretch md:items-center gap-3">
-              <div class="w-full md:w-1/3">
-                <input type="text" id="matrixDocNo" placeholder="核准文號 (如：府教特字第11500123號)" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono bg-white">
-              </div>
               <div class="w-full md:flex-1">
-                <input type="text" id="matrixReason" placeholder="請填寫或點選上方快捷事由..." class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" required>
+                <input type="text" id="matrixReason" placeholder="請填寫事由（特殊專案／一般專案請將專案名稱寫入事由）..." class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white" required>
               </div>
               <button type="button" id="matrixSubmitBtn" onclick="handleMatrixConsoleSubmit()" class="px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
                 <span>🔒 確認指派派代送出</span>
@@ -823,33 +954,111 @@
         </div>
 
         <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-4">
-          <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 no-print">
-            <div class="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs flex-wrap">
-              <button id="subtab-5-1" onclick="switchModule5SubTab('5-1')" class="subtab-btn px-3 py-1.5 rounded-md bg-white shadow-xs text-indigo-700 font-bold transition cursor-pointer">5-1 公假代課鐘點費</button>
-              <button id="subtab-5-2" onclick="switchModule5SubTab('5-2')" class="subtab-btn px-3 py-1.5 rounded-md text-slate-500 hover:text-slate-800 transition font-semibold cursor-pointer">5-2 兼課超鐘點印領</button>
-              <button id="subtab-5-3" onclick="switchModule5SubTab('5-3')" class="subtab-btn px-3 py-1.5 rounded-md text-slate-500 hover:text-slate-800 transition font-semibold cursor-pointer">5-3 身心調適假專案</button>
-              <button id="subtab-5-4" onclick="switchModule5SubTab('5-4')" class="subtab-btn px-3 py-1.5 rounded-md text-slate-500 hover:text-slate-800 transition font-semibold cursor-pointer">5-4 第8節課輔與自費代扣</button>
+          <div class="flex flex-col gap-3 pb-3 border-b border-slate-100 no-print">
+            <!-- 分冊頁籤列：視覺分組（統整總冊 ｜ 6大公款假別分冊 ｜ 兼課與其他結算）+ 即時筆數徽章 -->
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <!-- 主對帳總冊 -->
+              <button id="subtab-5-0" onclick="switchModule5SubTab('5-0')" class="subtab-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white shadow-xs font-bold transition cursor-pointer">
+                <span>📊 統整核對總冊</span>
+                <span id="badge-5-0" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-white/20 text-white">0</span>
+              </button>
+
+              <!-- 6 大公款假別獨立清冊群組 -->
+              <div class="flex items-center flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-100/90 p-1">
+                <span class="text-[10px] font-bold text-slate-400 px-1.5 select-none">假別分冊</span>
+                <button id="subtab-5-1" onclick="switchModule5SubTab('5-1')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  <span>5-1 公假</span>
+                  <span id="badge-5-1" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-2" onclick="switchModule5SubTab('5-2')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                  <span>5-2 一般專案(公假)</span>
+                  <span id="badge-5-2" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-3" onclick="switchModule5SubTab('5-3')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                  <span>5-3 特殊專案</span>
+                  <span id="badge-5-3" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-4" onclick="switchModule5SubTab('5-4')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-purple-500"></span>
+                  <span>5-4 身心調適假</span>
+                  <span id="badge-5-4" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-5" onclick="switchModule5SubTab('5-5')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                  <span>5-5 病假</span>
+                  <span id="badge-5-5" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-6" onclick="switchModule5SubTab('5-6')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+                  <span>5-6 其它</span>
+                  <span id="badge-5-6" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+              </div>
+
+              <!-- 兼課與其他結算群組 -->
+              <div class="flex items-center flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-100/90 p-1">
+                <span class="text-[10px] font-bold text-slate-400 px-1.5 select-none">專案/代扣</span>
+                <button id="subtab-5-7" onclick="switchModule5SubTab('5-7')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span>⚡ 5-7 兼課超鐘點</span>
+                  <span id="badge-5-7" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+                <button id="subtab-5-8" onclick="switchModule5SubTab('5-8')" class="subtab-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white/70 transition font-semibold cursor-pointer">
+                  <span>🟣 5-8 第8節與自費代扣</span>
+                  <span id="badge-5-8" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-slate-200/80 text-slate-600">0</span>
+                </button>
+              </div>
             </div>
 
-            <div class="flex items-center gap-3">
-              <div class="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
-                <button id="reportGroupByDateBtn" onclick="setReportGroupMode('date')" class="px-3 py-1 rounded-md bg-indigo-600 text-white font-bold text-xs shadow-2xs transition cursor-pointer">📅 依日期分類 (基本)</button>
-                <button id="reportGroupByTeacherBtn" onclick="setReportGroupMode('teacher')" class="px-3 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer">👤 依人名分類 (含編號)</button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <div class="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+                  <button id="reportGroupByDateBtn" onclick="setReportGroupMode('date')" class="px-3 py-1 rounded-md bg-indigo-600 text-white font-bold text-xs shadow-2xs transition cursor-pointer">📅 依日期分類 (基本)</button>
+                  <button id="reportGroupByTeacherBtn" onclick="setReportGroupMode('teacher')" class="px-3 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition cursor-pointer">👤 依人名分類 (含編號)</button>
+                </div>
+                <div id="reportSummaryFilterWrap" class="flex items-center gap-1.5 text-xs">
+                  <span class="font-bold text-slate-600">總冊篩選：</span>
+                  <select id="reportSummaryLeaveFilter" onchange="onReportSummaryFilterChange(this.value)" class="px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-bold text-xs cursor-pointer">
+                    <option value="all">全部假別（含第8節/自理）</option>
+                    <option value="特殊專案">1. 特殊專案</option>
+                    <option value="一般專案(公假)">2. 一般專案(公假)</option>
+                    <option value="身心調適假">3. 身心調適假</option>
+                    <option value="病假">4. 病假</option>
+                    <option value="公假">5. 公假</option>
+                    <option value="其它">6. 其它</option>
+                  </select>
+                </div>
+                <div id="report58FilterWrap" class="hidden flex items-center rounded-lg border border-purple-200 bg-purple-50/70 p-0.5 text-xs gap-0.5">
+                  <button type="button" id="filter58-all" onclick="setReport58Filter('all')" class="px-2.5 py-1 rounded-md bg-purple-600 text-white font-bold text-xs transition cursor-pointer">全部</button>
+                  <button type="button" id="filter58-eighth" onclick="setReport58Filter('eighth')" class="px-2.5 py-1 rounded-md text-purple-900 hover:bg-purple-100 font-semibold text-xs transition cursor-pointer">🟣 僅第8節(代收代付)</button>
+                  <button type="button" id="filter58-self" onclick="setReport58Filter('self')" class="px-2.5 py-1 rounded-md text-slate-700 hover:bg-slate-200 font-semibold text-xs transition cursor-pointer">⬜ 僅日間自理($0)</button>
+                </div>
               </div>
-              <button onclick="lockAndArchiveCurrentReport()" class="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs shadow-2xs transition cursor-pointer">
-                🔒 鎖定封存至雲端
-              </button>
-              <button onclick="window.print()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition cursor-pointer">
-                🖨️ 列印公文清冊
-              </button>
+
+              <div class="flex items-center gap-2 flex-wrap">
+                <button onclick="exportCurrentReportToCsv()" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs shadow-2xs transition cursor-pointer">
+                  📥 匯出本清冊 CSV
+                </button>
+                <button onclick="lockAndArchiveCurrentReport()" class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs shadow-2xs transition cursor-pointer">
+                  🔒 鎖定封存至雲端
+                </button>
+                <button onclick="window.print()" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm transition cursor-pointer">
+                  🖨️ 列印公文清冊
+                </button>
+              </div>
             </div>
           </div>
 
           <div class="py-4 text-center">
             <h2 class="text-xl font-black text-slate-900 tracking-wide">雲林縣立飛沙國民中學</h2>
-            <h3 id="reportSubTitle" class="text-base font-extrabold text-slate-800 mt-1">115學年度第1學期 教師公差假課務派代印領清冊</h3>
+            <h3 id="reportSubTitle" class="text-base font-extrabold text-slate-800 mt-1">115學年度第1學期 全假別排代統整核對總冊</h3>
             <p id="reportMonthPeriod" class="text-xs text-slate-500 font-mono mt-1 font-semibold"></p>
           </div>
+
+          <!-- 5-0 統整核對摘要表（各分冊總計一覽） -->
+          <div id="reportMasterSummaryBox" class="mb-4 hidden"></div>
 
           <div class="overflow-x-auto">
             <table class="w-full border-collapse text-xs border border-slate-300">
@@ -871,6 +1080,113 @@
       <!-- 模組 6：名冊與系統設定 (組長專屬) -->
       <section id="module6" class="tab-content hidden space-y-6">
         <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 class="text-base font-black text-slate-900">💰 鐘點費率基準設定（全系統連動）</h2>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">未來調薪免改程式</span>
+          </div>
+          <p class="text-xs text-slate-500 mb-3">設定日間正規課、第 8 節課輔與兼課超鐘點基準單價；排代時亦可在表單單價欄位彈性輸入特殊價錢。</p>
+          <form id="rateSettingsForm" onsubmit="handleSaveRateSettings(event)" class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 items-end bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">日間第 1~7 節公費單價 ($)：</label>
+              <input type="number" id="settingRegularRate" min="0" step="1" value="455" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900" required>
+            </div>
+            <div>
+              <label class="block font-bold text-purple-900 mb-1">第 8 節課後輔導單價 ($)：</label>
+              <input type="number" id="settingEighthRate" min="0" step="1" value="500" class="w-full px-3 py-1.5 rounded-lg border border-purple-300 bg-purple-50/40 font-mono font-bold text-purple-950" required>
+            </div>
+            <div>
+              <label class="block font-bold text-amber-900 mb-1">固定兼課超鐘點單價 ($)：</label>
+              <input type="number" id="settingOverloadRate" min="0" step="1" value="455" class="w-full px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50/40 font-mono font-bold text-amber-950" required>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="submit" class="flex-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition cursor-pointer whitespace-nowrap">
+                💾 儲存費率
+              </button>
+              <button type="button" onclick="handleResetRateSettings()" class="px-3 py-2 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition cursor-pointer whitespace-nowrap">
+                🔄 預設
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 class="text-base font-black text-slate-900">📅 國定假日／停課日設定（兼課超鐘點自動扣減）</h2>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">連動 5-7 兼課清冊</span>
+          </div>
+          <p class="text-xs text-slate-500 mb-3">設定學期內之國定假日、補假日、校慶補假或颱風停課日；模組 5「5-7 兼課超鐘點」核算實授節數時會自動扣減。</p>
+          <form id="holidaySettingsForm" onsubmit="handleAddHoliday(event)" class="flex flex-wrap items-end gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs mb-3">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">停課日期 (7碼民國年)：</label>
+              <input type="text" id="newHolidayDate" maxlength="7" placeholder="如：1151113" class="w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center" required>
+            </div>
+            <div class="flex-1 min-w-[180px]">
+              <label class="block font-bold text-slate-700 mb-1">假日／停課事由名稱：</label>
+              <input type="text" id="newHolidayName" placeholder="如：校慶補假、颱風停課、畢業旅行停課..." class="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold" required>
+            </div>
+            <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition cursor-pointer whitespace-nowrap">
+              ➕ 新增停課日
+            </button>
+            <button type="button" onclick="handleResetHolidays()" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition cursor-pointer whitespace-nowrap">
+              🔄 恢復預設假日
+            </button>
+          </form>
+          <div id="holidaysTagsList" class="flex flex-wrap gap-2 text-xs"></div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <h2 class="text-base font-black text-slate-900">📅 Google 日曆連動與課前提醒設定（共用日曆 ＋ 個人信箱邀請）</h2>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">做法 B：精準個人通知</span>
+          </div>
+          <p class="text-xs text-slate-500 mb-3">排代、代導與互調課將自動寫入學校共用日曆，並依下方名冊信箱邀請當事老師，於上課前自動發送手機提醒（僅同步今日與未來行程，不洗版歷史紀錄）。</p>
+          <form id="calendarSettingsForm" onsubmit="handleSaveCalendarSettings(event)" class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="md:col-span-2">
+                <label class="block font-bold text-slate-700 mb-1">學校共用 Google 日曆 ID：</label>
+                <input type="text" id="settingCalendarId" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-slate-800" required>
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">手機日曆通知時間：</label>
+                <select id="settingReminderMinutes" class="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-xs cursor-pointer">
+                  <option value="fixed_0800" selected>固定當日早上 08:00 通知 (預設)</option>
+                  <option value="15">上課前 15 分鐘</option>
+                  <option value="30">上課前 30 分鐘</option>
+                  <option value="0">不提醒</option>
+                </select>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div class="flex flex-wrap items-center gap-4">
+                <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+                  <input type="checkbox" id="settingCalAutoSync" checked class="accent-indigo-600 cursor-pointer">
+                  <span>自動同步排代／代導</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+                  <input type="checkbox" id="settingCalSyncSwaps" checked class="accent-indigo-600 cursor-pointer">
+                  <span>自動同步互調課</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 font-bold text-emerald-800 cursor-pointer">
+                  <input type="checkbox" id="settingCalInviteGuests" checked class="accent-emerald-600 cursor-pointer">
+                  <span>邀請當事老師信箱 (精準通知)</span>
+                </label>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs transition cursor-pointer">
+                  💾 儲存日曆設定
+                </button>
+                <button type="button" onclick="batchSyncCalendarToCloud()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition cursor-pointer">
+                  🔄 一鍵補同步未來行程
+                </button>
+                <button type="button" onclick="openSharedGoogleCalendar()" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold text-xs transition cursor-pointer">
+                  🔗 開啟共用日曆
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-5">
           <h2 class="text-base font-black text-slate-900 mb-1">⚙️ 雲端同步與 Google 試算表連線狀態</h2>
           <div class="mt-3 flex flex-wrap items-center gap-4 text-xs font-mono text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
             <div><span class="font-bold text-slate-800">API 端點：</span><span class="text-indigo-600">已原生鎖定於系統底層</span></div>
@@ -881,8 +1197,8 @@
         </div>
 
         <div class="bg-white rounded-xl shadow-xs border border-slate-200 p-5">
-          <h2 class="text-base font-black text-slate-900 mb-1">👥 全校 13 位教師編制名冊與密碼管理</h2>
-          <p class="text-xs text-slate-500 mb-3">課務組長可在此一鍵將同仁密碼復原為預設 1234</p>
+          <h2 class="text-base font-black text-slate-900 mb-1">👥 全校 13 位教師編制名冊、日曆通知信箱與密碼管理</h2>
+          <p class="text-xs text-slate-500 mb-3">填寫教師 Gmail 或教育雲信箱（輸入後自動儲存），派代或互調課時將自動邀請當事老師加入 Google 日曆提醒；課務組長亦可一鍵將密碼復原為預設 1234。</p>
           <div class="overflow-x-auto">
             <table class="w-full border-collapse text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold whitespace-nowrap">
@@ -892,6 +1208,7 @@
                   <th class="py-2.5 px-3 text-center">基本授課</th>
                   <th class="py-2.5 px-3 text-center">兼課超額</th>
                   <th class="py-2.5 px-3">固定兼課時段</th>
+                  <th class="py-2.5 px-3">Google 日曆通知信箱 (Gmail)</th>
                   <th class="py-2.5 px-3 text-center">密碼重設 (組長專屬)</th>
                 </tr>
               </thead>
@@ -979,26 +1296,22 @@
     </div>
   </div>
 
-  <!-- ==================== 手動新增排代對話框 ==================== -->
+  <!-- ==================== 手動新增／編輯排代對話框 ==================== -->
   <div id="addTaskModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden no-print">
     <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 space-y-4">
       <div class="flex items-center justify-between pb-3 border-b border-slate-100">
         <h3 class="text-base font-black text-slate-900 flex items-center gap-2">
-          <span>➕ 手動新增 1 筆排代紀錄</span>
+          <span id="addTaskModalTitle">➕ 手動新增 1 筆排代紀錄</span>
         </h3>
         <button onclick="closeAddTaskModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg cursor-pointer">✕</button>
       </div>
 
       <form id="manualAddTaskForm" onsubmit="handleManualAddTaskSubmit(event)" class="space-y-3 text-xs">
+        <input type="hidden" id="manualTaskEditId" value="">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block font-bold text-slate-700 mb-1">假別：</label>
-            <select id="manualFeeType" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer">
-              <option value="公假代課">公假代課 (公款 $455)</option>
-              <option value="公差派代">公差派代 (公款 $455)</option>
-              <option value="身心調適假">身心調適假 (公款 $455)</option>
-              <option value="喪假/婚假/產假">喪假/婚假/產假 (公款 $455)</option>
-              <option value="私人課務自理">私人課務自理 (自付 $0)</option>
+            <label class="block font-bold text-slate-700 mb-1">假別分類：</label>
+            <select id="manualFeeType" onchange="onManualFeeOrClassChange()" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold bg-white cursor-pointer">
             </select>
           </div>
           <div>
@@ -1020,16 +1333,20 @@
 
         <div class="grid grid-cols-3 gap-3">
           <div>
-            <label class="block font-bold text-slate-700 mb-1">班級/節 (如 701/5)：</label>
-            <input type="text" id="manualClassPeriod" placeholder="701/5" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white" required>
+            <label class="block font-bold text-slate-700 mb-1">班級/節 (如 701/5 或 701/8)：</label>
+            <input type="text" id="manualClassPeriod" oninput="onManualFeeOrClassChange()" placeholder="701/5" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white" required>
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">代課節數：</label>
-            <input type="number" id="manualHours" value="1" min="1" max="8" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white">
+            <input type="number" id="manualHours" value="1" min="0" max="8" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white">
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">鐘點單價 ($)：</label>
-            <input type="number" id="manualHourlyRate" value="455" class="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono font-bold bg-white">
+            <label class="block font-bold text-indigo-800 mb-1">鐘點單價 ($) <span class="text-[10px] font-normal">可自訂</span>：</label>
+            <div class="flex items-center gap-1">
+              <input type="number" id="manualHourlyRate" value="455" min="0" step="1" class="w-full px-2 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50/40 font-mono font-bold text-indigo-950">
+              <button type="button" onclick="applyQuickRate('manualHourlyRate', 'eighth')" class="px-1.5 py-1 rounded bg-purple-100 hover:bg-purple-200 text-purple-900 text-[10px] font-bold cursor-pointer" title="第8節單價">8</button>
+              <button type="button" onclick="applyQuickRate('manualHourlyRate', 'zero')" class="px-1.5 py-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-bold cursor-pointer" title="自理 $0">0</button>
+            </div>
           </div>
         </div>
 
@@ -1053,7 +1370,7 @@
           <button type="button" onclick="closeAddTaskModal()" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 font-bold cursor-pointer">
             取消
           </button>
-          <button type="submit" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer shadow-sm">
+          <button type="submit" id="addTaskModalSubmitBtn" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer shadow-sm">
             確認新增
           </button>
         </div>
@@ -1089,6 +1406,49 @@
     </div>
   </div>
 
+  <!-- ==================== 08:00 LINE 課務晨報速發對話框 ==================== -->
+  <div id="morningDigestModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden no-print">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div>
+          <h3 class="text-base font-black text-slate-900 flex items-center gap-2">
+            <span>🌅 08:00 課務代調課晨報速發</span>
+          </h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">自動彙整當日所有 6 類假別派代與生效中之互調課，一鍵複製或轉傳 LINE 群組</p>
+        </div>
+        <button type="button" onclick="closeMorningDigestModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+        <div class="flex items-center gap-2 flex-wrap">
+          <label for="digestDateInput" class="font-bold text-slate-700">民國日期：</label>
+          <input type="text" id="digestDateInput" maxlength="7" oninput="generateMorningDigestText()" placeholder="如：1151102" class="w-28 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-center">
+          <button type="button" onclick="setDigestDateToday()" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold transition cursor-pointer">今日</button>
+          <button type="button" onclick="setDigestDateTomorrow()" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold transition cursor-pointer">明日</button>
+        </div>
+        <button type="button" onclick="generateMorningDigestText()" class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold transition cursor-pointer">
+          🔄 重新產生
+        </button>
+      </div>
+
+      <div>
+        <textarea id="digestTextContent" rows="13" class="w-full p-3 rounded-xl border border-slate-300 bg-slate-50/50 text-xs font-mono leading-relaxed text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white"></textarea>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 text-xs">
+        <button type="button" onclick="closeMorningDigestModal()" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold cursor-pointer">
+          關閉
+        </button>
+        <button type="button" onclick="copyDigestText()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs transition cursor-pointer">
+          📋 複製晨報純文字
+        </button>
+        <button type="button" onclick="shareDigestToLine()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs transition cursor-pointer">
+          💬 一鍵分享至 LINE
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- 依序載入核心腳本 -->
   <script src="js/data.js"></script>
   <script src="js/schedule.js"></script>
@@ -1098,5 +1458,6 @@
   <script src="js/app.js"></script>
   <script src="js/cloud.js"></script>
   <script src="js/reports.js"></script>
+  <script src="js/morning.js"></script>
 </body>
 </html>

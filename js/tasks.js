@@ -46,8 +46,11 @@ function renderTasksTable() {
       if (!matchSub && !matchOrig && !matchReason && !matchDoc && !matchClass) return false;
     }
 
-    if (feeFilter !== 'all' && t.feeType !== feeFilter) {
-      return false;
+    if (feeFilter !== 'all') {
+      const normalizedFee = typeof normalizeLeaveType === 'function'
+        ? normalizeLeaveType(t.feeType, t.reason)
+        : String(t.feeType || '').trim();
+      if (normalizedFee !== feeFilter) return false;
     }
 
     if (monthFilter !== 'all') {
@@ -105,13 +108,16 @@ function renderTasksTable() {
     sumTotalAmount += total;
 
     const classPerStr = t.classPeriod || `${t.classId}/${t.period}`;
-    const isPublic = String(t.feeType).includes('公') || String(t.feeType).includes('身心');
+    const ltCfg = typeof getLeaveTypeConfig === 'function'
+      ? getLeaveTypeConfig(t.feeType, t.reason)
+      : { label: t.feeType || '公假', badgeClass: 'bg-emerald-100 text-emerald-900 border border-emerald-300' };
+    const rawFeeTitle = (t.feeType && t.feeType !== ltCfg.label) ? `原紀錄假別：${t.feeType}` : ltCfg.label;
 
     html += `
       <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
-        <td class="py-2.5 px-3">
-          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${isPublic ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-700'}">
-            ${t.feeType || '公假代課'}
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${ltCfg.badgeClass}" title="${rawFeeTitle}">
+            ${ltCfg.label}
           </span>
         </td>
         <td class="py-2.5 px-3 font-black text-emerald-900">
@@ -147,10 +153,18 @@ function renderTasksTable() {
         <td class="py-2.5 px-3 font-mono font-bold text-indigo-700">
           ${classPerStr}
         </td>
-        <td class="py-2.5 px-3 text-center">
-          <button onclick="handleDeleteTask('${t.id}')" class="px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 transition cursor-pointer" title="刪除此筆">
-            ✕
-          </button>
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          <div class="inline-flex items-center gap-1">
+            <button onclick="openGoogleCalendarForTask('${t.id}')" class="px-2 py-0.5 rounded text-[10px] font-bold ${String(t.calendarStatus || '').startsWith('已同步') ? 'text-emerald-800 bg-emerald-50 border border-emerald-300' : 'text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-300'} transition cursor-pointer" title="${String(t.calendarStatus || '').startsWith('已同步') ? '已自動同步至學校日曆（點擊亦可加入個人日曆）' : '點擊一鍵加入個人 Google 日曆'}">
+              ${String(t.calendarStatus || '').startsWith('已同步') ? '📅✓' : '📅'}
+            </button>
+            <button onclick="openEditTaskModal('${t.id}')" class="px-2 py-0.5 rounded text-[10px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 transition cursor-pointer" title="編輯此筆（可補登文號、調整假別或單價）">
+              ✏️
+            </button>
+            <button onclick="handleDeleteTask('${t.id}')" class="px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 transition cursor-pointer" title="刪除此筆">
+              ✕
+            </button>
+          </div>
         </td>
       </tr>
     `;
@@ -246,10 +260,17 @@ async function handleDeleteTask(taskId) {
 // 4. CSV 下載空白範本與資料匯出
 // ==========================================
 function downloadCsvTemplate() {
+  const rates = typeof getFeishaRates === 'function'
+    ? getFeishaRates()
+    : { regularHourlyRate: 455, eighthHourlyRate: 500 };
+  const rReg = rates.regularHourlyRate;
+  const r8 = rates.eighthHourlyRate;
   const header = "假別,代課教師,職稱,核准文號,代課日期,節數,鐘點費,代理導師費,合計,被代課教師,事由,班級/節\n";
-  const sample1 = "公假代課,施銘權,教務組長,府教特字第11500123號,1151102,1,455,0,455,阮建安,特教專業研習公差,701/5\n";
-  const sample2 = "公差派代,吳靜瑜,專任教師,府教社字第11500456號,1151103,1,455,0,455,蔡明振,帶隊參加國中語文競賽,801/4\n";
-  const csvContent = "\uFEFF" + header + sample1 + sample2;
+  const sample1 = `特殊專案,施銘權,教務組長,府教特字第11500123號,1151102,1,${rReg},0,${rReg},阮建安,【特教專案】專業研習派代,701/5\n`;
+  const sample2 = `一般專案(公假),吳靜瑜,專任教師,府教社字第11500456號,1151103,1,${rReg},0,${rReg},蔡明振,【數位學習精進計畫】公開觀課,801/4\n`;
+  const sample3 = `身心調適假,陳文鈴,專任教師,,1151104,1,${rReg},0,${rReg},張碧菁,教師申請身心調適假,901/2\n`;
+  const sample4 = `公假,林秋霞,訓導組長,府教體字第11500789號,1151105,1,${r8},0,${r8},林㞽鋌,帶隊參加全縣比賽（第8節課輔）,902/8\n`;
+  const csvContent = "\uFEFF" + header + sample1 + sample2 + sample3 + sample4;
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -348,11 +369,9 @@ function parseCsvAndImport(csvText) {
     if (dateStr.length === 6) dateStr = '0' + dateStr;
     const rawHours = parseInt(cols[5], 10);
     const hours = isNaN(rawHours) ? 1 : rawHours;
-    let hourlyRate = parseInt(cols[6], 10);
-    if (isNaN(hourlyRate)) hourlyRate = feeType.includes('公') ? 455 : 0;
+    const rawHourlyCol = parseInt(cols[6], 10);
     const homeroomFee = parseInt(cols[7], 10) || 0;
     const rawTotal = parseInt(cols[8], 10);
-    const totalAmount = !isNaN(rawTotal) ? rawTotal : ((hours * hourlyRate) + homeroomFee);
     const origTeacher = (cols[9] || '').trim();
     const reason = (cols[10] || '').trim();
     const rawClassPeriod = (cols[11] || '').trim();
@@ -380,6 +399,47 @@ function parseCsvAndImport(csvText) {
       normalizedClassPeriod = '701/1';
     }
 
+    const normalizedFeeType = typeof normalizeLeaveType === 'function'
+      ? normalizeLeaveType(feeType || '公假', reason)
+      : (feeType || '公假');
+
+    // 智慧還原單價：匯出 CSV 第 7 欄為鐘點費小計 (節數×單價)，手動編輯可能填單價，依 hours 與合計自動判別防翻倍
+    const rates = typeof getFeishaRates === 'function'
+      ? getFeishaRates()
+      : { regularHourlyRate: 455, eighthHourlyRate: 500 };
+    let hourlyRate = 0;
+    if (hours === 0) {
+      hourlyRate = !isNaN(rawHourlyCol) ? rawHourlyCol : 0;
+    } else if (!isNaN(rawHourlyCol)) {
+      if (hours > 1) {
+        if (!isNaN(rawTotal)) {
+          const expectedHourlyFee = rawTotal - homeroomFee;
+          if (rawHourlyCol === expectedHourlyFee && expectedHourlyFee >= 0 && expectedHourlyFee % hours === 0) {
+            hourlyRate = expectedHourlyFee / hours;
+          } else if (rawHourlyCol * hours === expectedHourlyFee) {
+            hourlyRate = rawHourlyCol;
+          } else if (expectedHourlyFee >= 0) {
+            hourlyRate = Math.round(expectedHourlyFee / hours);
+          } else {
+            hourlyRate = rawHourlyCol;
+          }
+        } else {
+          const maxUnitRef = Math.max(rates.regularHourlyRate || 455, rates.eighthHourlyRate || 500);
+          hourlyRate = (rawHourlyCol > maxUnitRef * 1.3 && rawHourlyCol % hours === 0)
+            ? (rawHourlyCol / hours)
+            : rawHourlyCol;
+        }
+      } else {
+        hourlyRate = rawHourlyCol;
+      }
+    } else {
+      hourlyRate = typeof getDefaultHourlyRate === 'function'
+        ? getDefaultHourlyRate(normalizedFeeType, period)
+        : (normalizedFeeType.includes('公') ? 455 : 0);
+    }
+
+    const totalAmount = !isNaN(rawTotal) ? rawTotal : ((hours * hourlyRate) + homeroomFee);
+
     // 1. 檢查是否「有請假／日期資料但缺少代課教師」-> 收集警告並略過
     if (!subTeacher) {
       if (dateStr || origTeacher || rawClassPeriod) {
@@ -395,7 +455,7 @@ function parseCsvAndImport(csvText) {
     const candidateObj = {
       id: 'TASK_' + Date.now().toString(36).toUpperCase() + '_' + i,
       semester: '115-1',
-      feeType: feeType || '公假代課',
+      feeType: normalizedFeeType,
       subTeacher,
       subTitle,
       docNo,
@@ -502,12 +562,9 @@ function handleCsvFileSelect(e) {
   reader.readAsText(file, 'utf-8');
 }
 
-function openAddTaskModal() {
-  const modal = document.getElementById('addTaskModal');
+function populateManualTaskModalSelects() {
   const subTeacherSel = document.getElementById('manualSubTeacher');
   const origTeacherSel = document.getElementById('manualOrigTeacher');
-  if (!modal) return;
-
   const roster = window.TEACHER_ROSTER || {};
   if (subTeacherSel) {
     subTeacherSel.innerHTML = '<option value="">-- 請選擇代課教師 --</option>';
@@ -521,6 +578,27 @@ function openAddTaskModal() {
       origTeacherSel.add(new Option(`${name} (${roster[name]?.title || '教師'})`, name));
     });
   }
+  const manualFeeSel = document.getElementById('manualFeeType');
+  if (manualFeeSel && typeof populateLeaveTypeSelect === 'function') {
+    populateLeaveTypeSelect(manualFeeSel, { includeAll: false, includeAdminOnly: true, showPriceHint: true });
+  }
+}
+
+function openAddTaskModal() {
+  const modal = document.getElementById('addTaskModal');
+  if (!modal) return;
+
+  const form = document.getElementById('manualAddTaskForm');
+  if (form) form.reset();
+
+  const editIdInput = document.getElementById('manualTaskEditId');
+  if (editIdInput) editIdInput.value = '';
+  const titleEl = document.getElementById('addTaskModalTitle');
+  if (titleEl) titleEl.textContent = '➕ 手動新增 1 筆排代紀錄';
+  const submitBtn = document.getElementById('addTaskModalSubmitBtn');
+  if (submitBtn) submitBtn.textContent = '確認新增';
+
+  populateManualTaskModalSelects();
 
   const dateInput = document.getElementById('manualDate');
   if (dateInput && !dateInput.value) {
@@ -531,7 +609,92 @@ function openAddTaskModal() {
     dateInput.value = `${y}${m}${d}`;
   }
 
+  onManualFeeOrClassChange();
   modal.classList.remove('hidden');
+}
+
+function openEditTaskModal(taskId) {
+  const currentUser = window.currentUser || { role: 'guest' };
+  if (currentUser.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可編輯排代紀錄！');
+    return;
+  }
+
+  const allTasks = window.appData?.tasks || [];
+  const target = allTasks.find(t => t.id === taskId);
+  if (!target) {
+    alert('⚠️ 找不到指定的排代紀錄！');
+    return;
+  }
+
+  const modal = document.getElementById('addTaskModal');
+  if (!modal) return;
+
+  populateManualTaskModalSelects();
+
+  const editIdInput = document.getElementById('manualTaskEditId');
+  if (editIdInput) editIdInput.value = target.id;
+  const titleEl = document.getElementById('addTaskModalTitle');
+  if (titleEl) titleEl.textContent = '✏️ 編輯排代紀錄（修改後將同步雲端）';
+  const submitBtn = document.getElementById('addTaskModalSubmitBtn');
+  if (submitBtn) submitBtn.textContent = '💾 儲存修改';
+
+  const normalizedFee = typeof normalizeLeaveType === 'function'
+    ? normalizeLeaveType(target.feeType, target.reason)
+    : (target.feeType || '公假');
+
+  const feeSel = document.getElementById('manualFeeType');
+  if (feeSel) feeSel.value = normalizedFee;
+
+  const ensureSelectOption = (sel, val) => {
+    if (!sel || !val) return;
+    if (!Array.from(sel.options).some(o => o.value === val)) {
+      sel.add(new Option(val, val));
+    }
+    sel.value = val;
+  };
+  ensureSelectOption(document.getElementById('manualSubTeacher'), target.subTeacher || '');
+  ensureSelectOption(document.getElementById('manualOrigTeacher'), target.origTeacher || '');
+
+  const dateEl = document.getElementById('manualDate');
+  if (dateEl) dateEl.value = target.date || '';
+  const cpEl = document.getElementById('manualClassPeriod');
+  if (cpEl) cpEl.value = target.classPeriod || `${target.classId || ''}/${target.period || ''}`;
+  const hrsEl = document.getElementById('manualHours');
+  if (hrsEl) hrsEl.value = (target.hours !== undefined && target.hours !== null && target.hours !== '') ? target.hours : 1;
+  const rateEl = document.getElementById('manualHourlyRate');
+  if (rateEl) rateEl.value = Number(target.hourlyRate) || 0;
+  const hrFeeEl = document.getElementById('manualHomeroomFee');
+  if (hrFeeEl) hrFeeEl.value = Number(target.homeroomFee) || 0;
+  const docEl = document.getElementById('manualDocNo');
+  if (docEl) docEl.value = target.docNo || '';
+  const reasonEl = document.getElementById('manualReason');
+  if (reasonEl) reasonEl.value = target.reason || '';
+
+  modal.classList.remove('hidden');
+}
+
+function onManualFeeOrClassChange() {
+  const feeType = document.getElementById('manualFeeType')?.value || '公假';
+  const cpStr = (document.getElementById('manualClassPeriod')?.value || '').trim();
+  const rateInput = document.getElementById('manualHourlyRate');
+  const reasonInput = document.getElementById('manualReason');
+
+  let period = 1;
+  if (cpStr === '代導' || cpStr.includes('導')) {
+    period = 0;
+  } else if (cpStr.includes('/')) {
+    const p = parseInt(cpStr.split('/')[1].trim(), 10);
+    if (!isNaN(p)) period = p;
+  }
+
+  if (rateInput && typeof getDefaultHourlyRate === 'function') {
+    rateInput.value = period === 0 ? 0 : getDefaultHourlyRate(feeType, period);
+  }
+  if (reasonInput && typeof getLeaveTypeConfig === 'function') {
+    const cfg = getLeaveTypeConfig(feeType);
+    if (cfg && cfg.reasonPlaceholder) reasonInput.placeholder = cfg.reasonPlaceholder;
+  }
 }
 
 function closeAddTaskModal() {
@@ -539,6 +702,8 @@ function closeAddTaskModal() {
   if (modal) modal.classList.add('hidden');
   const form = document.getElementById('manualAddTaskForm');
   if (form) form.reset();
+  const editIdInput = document.getElementById('manualTaskEditId');
+  if (editIdInput) editIdInput.value = '';
 }
 
 async function handleManualAddTaskSubmit(e) {
@@ -550,14 +715,13 @@ async function handleManualAddTaskSubmit(e) {
     return;
   }
 
-  const feeType = document.getElementById('manualFeeType')?.value || '公假代課';
+  const feeType = document.getElementById('manualFeeType')?.value || '公假';
   const subTeacher = document.getElementById('manualSubTeacher')?.value.trim();
   const origTeacher = document.getElementById('manualOrigTeacher')?.value.trim();
   const docNo = document.getElementById('manualDocNo')?.value.trim() || '';
   const dateStr = document.getElementById('manualDate')?.value.trim();
-  const hours = parseInt(document.getElementById('manualHours')?.value, 10) || 1;
-  const hourlyRate = parseInt(document.getElementById('manualHourlyRate')?.value, 10) || (feeType.includes('公') ? 455 : 0);
-  const homeroomFee = parseInt(document.getElementById('manualHomeroomFee')?.value, 10) || 0;
+  const rawHoursVal = parseInt(document.getElementById('manualHours')?.value, 10);
+  const hours = !isNaN(rawHoursVal) && rawHoursVal >= 0 ? rawHoursVal : 1;
   const classPeriod = document.getElementById('manualClassPeriod')?.value.trim() || '701/1';
   const reason = document.getElementById('manualReason')?.value.trim() || '';
 
@@ -585,8 +749,75 @@ async function handleManualAddTaskSubmit(e) {
     normalizedCp = `${classId}/${period}`;
   }
 
+  const rawRateVal = parseInt(document.getElementById('manualHourlyRate')?.value, 10);
+  const hourlyRate = !isNaN(rawRateVal) && rawRateVal >= 0
+    ? rawRateVal
+    : (typeof getDefaultHourlyRate === 'function' ? getDefaultHourlyRate(feeType, period) : 455);
+  const homeroomFee = parseInt(document.getElementById('manualHomeroomFee')?.value, 10) || 0;
+
   const roster = window.TEACHER_ROSTER || {};
   const totalAmount = (hours * hourlyRate) + homeroomFee;
+  const editId = (document.getElementById('manualTaskEditId')?.value || '').trim();
+  const existingTasks = window.appData?.tasks || [];
+
+  if (editId) {
+    // 編輯既有紀錄模式
+    const targetIdx = existingTasks.findIndex(t => t.id === editId);
+    if (targetIdx === -1) {
+      alert('⚠️ 找不到欲更新的紀錄，請重新整理後再試。');
+      return;
+    }
+    const prevTask = existingTasks[targetIdx];
+    const updatedTask = {
+      ...prevTask,
+      id: editId,
+      semester: prevTask.semester || '115-1',
+      feeType,
+      subTeacher,
+      subTitle: roster[subTeacher]?.title || prevTask.subTitle || '教師',
+      docNo,
+      date: dateStr,
+      period,
+      classId,
+      hours,
+      hourlyRate,
+      homeroomFee,
+      totalAmount,
+      origTeacher,
+      reason,
+      classPeriod: normalizedCp
+    };
+
+    const fp = buildTaskFingerprint(updatedTask);
+    if (existingTasks.some((t, idx) => idx !== targetIdx && buildTaskFingerprint(t) === fp)) {
+      alert(`⚠️ 【重複資料攔截】：修改後的內容與其他既有紀錄重複（${subTeacher} 於 ${dateStr} ${normalizedCp}），請確認後再存檔。`);
+      return;
+    }
+
+    existingTasks[targetIdx] = updatedTask;
+    try {
+      localStorage.setItem('feisha_tasks_115_1', JSON.stringify(existingTasks));
+    } catch (err) {}
+
+    renderTasksTable();
+    if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
+    if (typeof renderMatrixView === 'function') renderMatrixView();
+    if (typeof renderMatrixWeeklyAuditTable === 'function') renderMatrixWeeklyAuditTable();
+    if (typeof renderSubstitutesTable === 'function') renderSubstitutesTable();
+    if (typeof renderReportTable === 'function') renderReportTable();
+
+    // 以既有 GAS API 安全替換雲端列（先刪舊列再寫入更新列）
+    if (typeof deleteTaskFromCloud === 'function') {
+      await deleteTaskFromCloud(editId);
+    }
+    if (typeof syncTasksBatchToCloud === 'function') {
+      await syncTasksBatchToCloud([updatedTask]);
+    }
+
+    alert(`✅ 已成功更新排代紀錄並同步雲端！\n【${subTeacher} 老師】代【${origTeacher || '無'}】於 ${dateStr} (${normalizedCp})｜${feeType} ($${hourlyRate})。`);
+    closeAddTaskModal();
+    return;
+  }
 
   const newTask = {
     id: 'TASK_' + Date.now().toString(36).toUpperCase(),
@@ -610,7 +841,6 @@ async function handleManualAddTaskSubmit(e) {
   };
 
   // 重複檢核
-  const existingTasks = window.appData?.tasks || [];
   const fp = buildTaskFingerprint(newTask);
   if (existingTasks.some(t => buildTaskFingerprint(t) === fp)) {
     alert(`⚠️ 【重複資料攔截】：系統內已存在【${subTeacher} 老師】於 ${dateStr} (${normalizedCp}) 代【${origTeacher || '無'}】的相同紀錄，無須重複新增！`);
@@ -629,6 +859,7 @@ async function handleManualAddTaskSubmit(e) {
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
   if (typeof renderMatrixView === 'function') renderMatrixView();
   if (typeof renderMatrixWeeklyAuditTable === 'function') renderMatrixWeeklyAuditTable();
+  if (typeof renderSubstitutesTable === 'function') renderSubstitutesTable();
   if (typeof renderReportTable === 'function') renderReportTable();
 
   if (typeof syncTasksBatchToCloud === 'function') {
@@ -652,5 +883,7 @@ window.openCsvUploadModal = openCsvUploadModal;
 window.closeCsvUploadModal = closeCsvUploadModal;
 window.handleCsvFileSelect = handleCsvFileSelect;
 window.openAddTaskModal = openAddTaskModal;
+window.openEditTaskModal = openEditTaskModal;
 window.closeAddTaskModal = closeAddTaskModal;
+window.onManualFeeOrClassChange = onManualFeeOrClassChange;
 window.handleManualAddTaskSubmit = handleManualAddTaskSubmit;

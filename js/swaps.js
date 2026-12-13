@@ -77,9 +77,68 @@ function initSwapFormControls() {
     targetWeekSel.add(new Option(label, w, false, w === curW));
   }
 
+  syncModule3RoleLocks();
   updateOrigDayOptions();
   updateTargetDayOptions();
   syncCalendarToSelectedDates();
+}
+
+// 依目前登入身分鎖定模組 3 的本人選單與單價權限
+function syncModule3RoleLocks() {
+  const user = window.currentUser || { role: 'guest' };
+  const isTeacher = (user.role === 'teacher' && Boolean(user.teacherName));
+  const isAdmin = (user.role === 'admin');
+
+  const swapOrigSel = document.getElementById('swapOrigTeacher');
+  if (swapOrigSel) {
+    if (isTeacher) {
+      if (Array.from(swapOrigSel.options).some(o => o.value === user.teacherName)) {
+        swapOrigSel.value = user.teacherName;
+      }
+      swapOrigSel.disabled = true;
+      swapOrigSel.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      swapOrigSel.title = '一般教師身分已自動鎖定為本人';
+    } else {
+      swapOrigSel.disabled = false;
+      swapOrigSel.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      swapOrigSel.title = '';
+    }
+  }
+
+  const subOrigSel = document.getElementById('subOrigTeacher');
+  if (subOrigSel) {
+    if (isTeacher) {
+      if (Array.from(subOrigSel.options).some(o => o.value === user.teacherName)) {
+        subOrigSel.value = user.teacherName;
+      }
+      subOrigSel.disabled = true;
+      subOrigSel.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      subOrigSel.title = '一般教師身分已自動鎖定為本人';
+    } else {
+      subOrigSel.disabled = false;
+      subOrigSel.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      subOrigSel.title = '';
+    }
+  }
+
+  const rateInput = document.getElementById('subHourlyRate');
+  const rateHint = document.getElementById('subRateRoleHint');
+  const eighthBtn = document.getElementById('subRateEighthBtn');
+  if (rateInput) {
+    if (isAdmin) {
+      rateInput.readOnly = false;
+      rateInput.classList.remove('bg-slate-100', 'text-slate-600');
+      rateInput.classList.add('bg-indigo-50/40', 'text-indigo-950');
+      if (rateHint) rateHint.textContent = '(組長權限：可自由輸入特殊價錢)';
+      if (eighthBtn) eighthBtn.classList.remove('hidden');
+    } else {
+      rateInput.readOnly = true;
+      rateInput.classList.remove('bg-indigo-50/40', 'text-indigo-950');
+      rateInput.classList.add('bg-slate-100', 'text-slate-700');
+      if (rateHint) rateHint.textContent = '(系統依假別/節次自動帶入；特殊價錢請洽組長)';
+      if (eighthBtn) eighthBtn.classList.add('hidden');
+    }
+  }
 }
 
 function updateOrigDayOptions() {
@@ -290,6 +349,20 @@ function getTeacherDynamicSlotsOnDate(tName, rocDateStr, dayOfWeek) {
   return slots;
 }
 
+// 計算指定教師當日「已請假被派代」的節次集合 (避免把請假中教師當空堂推薦！)
+function getTeacherLeavePeriodsOnDate(tName, rocDateStr) {
+  const allTasks = window.appData?.tasks || [];
+  const leaveSet = new Set();
+  allTasks.forEach(t => {
+    if (String(t.date || '').trim() !== String(rocDateStr || '').trim()) return;
+    if (t.origTeacher === tName) {
+      const p = Number(t.period) || 0;
+      if (p >= 1 && p <= 8) leaveSet.add(p);
+    }
+  });
+  return leaveSet;
+}
+
 function cleanCourseName(str) {
   if (!str) return '';
   return String(str)
@@ -471,10 +544,15 @@ function findAndRenderSwapRecommendations() {
       if (candClassId !== origClassId) return;
 
       const candSlotsOnOrigDate = getTeacherDynamicSlotsOnDate(candTeacher, origRocDateStr, origDay);
-      if (candSlotsOnOrigDate[origPeriod] !== null) return;
+      const candLeaveOnOrigDate = getTeacherLeavePeriodsOnDate(candTeacher, origRocDateStr);
+      if (candSlotsOnOrigDate[origPeriod] !== null || candLeaveOnOrigDate.has(origPeriod)) return;
 
       const origSlotsOnTargetDate = getTeacherDynamicSlotsOnDate(origTeacher, targetRocDate, dayIdx);
-      if (origSlotsOnTargetDate[candPeriod] !== null) return;
+      const origLeaveOnTargetDate = getTeacherLeavePeriodsOnDate(origTeacher, targetRocDate);
+      if (origSlotsOnTargetDate[candPeriod] !== null || origLeaveOnTargetDate.has(candPeriod)) return;
+
+      const candLeaveOnTargetDate = getTeacherLeavePeriodsOnDate(candTeacher, targetRocDate);
+      if (candLeaveOnTargetDate.has(candPeriod)) return;
 
       if ((origPeriod === 8) !== (candPeriod === 8)) return;
 
@@ -730,16 +808,23 @@ function renderSwapsTable() {
         <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${s.reason || ''}">
           ${s.reason || '無事由'}
         </td>
-        <td class="py-2.5 px-3 text-center">
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
           ${isCancelled ? `
             <span class="text-[11px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">已作廢</span>
-          ` : (canCancel ? `
-            <button onclick="handleCancelSwap('${s.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
-              撤銷
-            </button>
           ` : `
-            <span class="text-slate-400 text-[11px]">無權限</span>
-          `)}
+            <div class="inline-flex items-center gap-1">
+              <button onclick="openGoogleCalendarForSwap('${s.id || idx}')" class="px-2 py-1 text-[11px] font-bold rounded ${String(s.calendarStatus || '').startsWith('已同步') ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-300'} transition cursor-pointer" title="${String(s.calendarStatus || '').startsWith('已同步') ? '已同步學校日曆（點擊亦可另存個人日曆）' : '加入個人 Google 日曆'}">
+                ${String(s.calendarStatus || '').startsWith('已同步') ? '📅✓' : '📅'}
+              </button>
+              ${canCancel ? `
+                <button onclick="handleCancelSwap('${s.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
+                  撤銷
+                </button>
+              ` : `
+                <span class="text-slate-400 text-[11px]">無權限</span>
+              `}
+            </div>
+          `}
         </td>
       </tr>
     `;
@@ -827,7 +912,8 @@ async function handleAddSwapSubmit(e) {
   const isOrigEighth = (origPeriod === 8);
   const isTargetEighth = (targetPeriod === 8);
   if (isOrigEighth !== isTargetEighth) {
-    alert('🚫 【會計鐘點管制】\n日間正規課 (第1~7節，公款鐘點 $455) 嚴格禁止與第 8 節課後輔導 (代收代付 $450) 跨界互調！\n\n日間課請與日間課對調，第八節僅能與第八節互調。');
+    const rates = typeof getFeishaRates === 'function' ? getFeishaRates() : { regularHourlyRate: 455, eighthHourlyRate: 500 };
+    alert(`🚫 【會計鐘點管制】\n日間正規課 (第1~7節，公款鐘點 $${rates.regularHourlyRate}) 嚴格禁止與第 8 節課後輔導 (代收代付 $${rates.eighthHourlyRate}) 跨界互調！\n\n日間課請與日間課對調，第八節僅能與第八節互調。`);
     return;
   }
 
@@ -889,10 +975,13 @@ async function handleAddSwapSubmit(e) {
   renderSwapCalendar();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
 
-  syncSwapToCloud(newSwap);
+  const cloudRes = await syncSwapToCloud(newSwap);
+  const cloudHint = (cloudRes && cloudRes.success)
+    ? '☁️ 已同步寫入雲端試算表。'
+    : `⚠️ 雲端同步未完成（${cloudRes?.error || '離線模式'}），資料已暫存本機，請檢查網路連線！`;
 
   document.getElementById('swapReason').value = '';
-  alert(`✅ 互調課申請已成功登記！\n【${origTeacher} 老師】與【${targetTeacher} 老師】的課表與空堂狀態已即時連動更新。`);
+  alert(`✅ 互調課申請已成功登記！\n【${origTeacher} 老師】與【${targetTeacher} 老師】的課表與空堂狀態已即時連動更新。\n${cloudHint}`);
 }
 
 async function handleCancelSwap(swapIdOrIndex) {
@@ -937,22 +1026,15 @@ async function handleCancelSwap(swapIdOrIndex) {
   renderSwapCalendar();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
 
-  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-  if (apiUrl && apiUrl.startsWith('http')) {
-    fetch(apiUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'cancelSwap',
-        swapId: targetSwap.id,
-        operatorRole: currentUser.role,
-        operatorName: currentUser.teacherName || '課務組長'
-      })
-    });
+  let cloudHint = '';
+  if (typeof cancelSwapInCloud === 'function') {
+    const cloudRes = await cancelSwapInCloud(targetSwap.id, currentUser.role, currentUser.teacherName || '課務組長');
+    cloudHint = (cloudRes && cloudRes.success)
+      ? '\n☁️ 雲端試算表已同步作廢。'
+      : `\n⚠️ 雲端同步未完成（${cloudRes?.error || '離線模式'}），本機已先還原。`;
   }
 
-  alert('✅ 該筆調課已作廢，雙方課表與空堂狀態已即刻還原！');
+  alert(`✅ 該筆調課已作廢，雙方課表與空堂狀態已即刻還原！${cloudHint}`);
 }
 
 // ==========================================
@@ -980,7 +1062,49 @@ function initSubFormControls() {
     weekSel.add(new Option(label, w, false, w === curW));
   }
 
+  const subFeeSel = document.getElementById('subFeeType');
+  const isAdmin = window.currentUser?.role === 'admin';
+  if (subFeeSel && typeof populateLeaveTypeSelect === 'function') {
+    populateLeaveTypeSelect(subFeeSel, { includeAll: false, includeAdminOnly: isAdmin, showPriceHint: true });
+  }
+  const roleHint = document.getElementById('subFeeRoleHint');
+  if (roleHint) {
+    roleHint.textContent = isAdmin ? '(組長權限：已解鎖特殊專案)' : '(特殊專案限組長排代)';
+  }
+
+  syncModule3RoleLocks();
   updateSubOrigDayOptions();
+  onSubFeeTypeChange();
+}
+
+function onSubFeeTypeChange() {
+  const feeType = document.getElementById('subFeeType')?.value || '公假';
+  const courseVal = document.getElementById('subOrigCourseSelect')?.value || '';
+  const origPeriod = courseVal ? (parseInt(courseVal.split('|')[0], 10) || 1) : 1;
+  const rateInput = document.getElementById('subHourlyRate');
+  const reasonInput = document.getElementById('subReason');
+  const docLabel = document.getElementById('subDocNoLabel');
+  const regBtn = document.getElementById('subRateRegularBtn');
+  const zeroBtn = document.getElementById('subRateZeroBtn');
+  const isAdmin = window.currentUser?.role === 'admin';
+
+  if (rateInput && typeof getDefaultHourlyRate === 'function') {
+    rateInput.value = getDefaultHourlyRate(feeType, origPeriod);
+  }
+  // 非組長於第 8 節鎖定第 8 節基準價，日間僅病假／其它開放切換「日間公費」或「自理 $0」
+  if (!isAdmin) {
+    const canToggleZero = (origPeriod !== 8) && (feeType === '病假' || feeType === '其它');
+    if (regBtn) regBtn.classList.toggle('hidden', !canToggleZero);
+    if (zeroBtn) zeroBtn.classList.toggle('hidden', !canToggleZero);
+  } else {
+    if (regBtn) regBtn.classList.remove('hidden');
+    if (zeroBtn) zeroBtn.classList.remove('hidden');
+  }
+  if (typeof getLeaveTypeConfig === 'function') {
+    const cfg = getLeaveTypeConfig(feeType);
+    if (reasonInput && cfg.reasonPlaceholder) reasonInput.placeholder = cfg.reasonPlaceholder;
+    if (docLabel && cfg.docNoHint) docLabel.textContent = `${cfg.docNoHint}：`;
+  }
 }
 
 function updateSubOrigDayOptions() {
@@ -1040,6 +1164,7 @@ function updateSubOrigCourseOptions() {
 
   updateSubTargetTeacherOptions();
   findAndRenderSubRecommendations();
+  onSubFeeTypeChange();
 }
 
 function updateSubTargetTeacherOptions() {
@@ -1063,13 +1188,15 @@ function updateSubTargetTeacherOptions() {
   Object.keys(roster).forEach(name => {
     if (name === origTeacher) return; // 排除自己！
 
-    // 檢核該教師在當天該節次是否為空堂
+    // 檢核該教師在當天該節次是否為空堂且非請假中
     const dynamicSlots = getTeacherDynamicSlotsOnDate(name, rocDateStr, day);
-    if (dynamicSlots[origPeriod] === null) {
+    const leavePeriods = getTeacherLeavePeriodsOnDate(name, rocDateStr);
+    if (dynamicSlots[origPeriod] === null && !leavePeriods.has(origPeriod)) {
       availableCount++;
       const o = document.createElement('option');
       o.value = name;
-      o.textContent = `${name} (${roster[name]?.title || '教師'}) - 該節空堂可代`;
+      const leaveNote = leavePeriods.size > 0 ? ` ⚠️當日另有${leavePeriods.size}節請假` : '';
+      o.textContent = `${name} (${roster[name]?.title || '教師'}) - 該節空堂可代${leaveNote}`;
       targetSel.appendChild(o);
     }
   });
@@ -1100,6 +1227,7 @@ function findAndRenderSubRecommendations() {
 
   const [origPeriodStr, origClassId, origSubject] = courseVal.split('|');
   const origPeriod = parseInt(origPeriodStr, 10);
+  onSubFeeTypeChange();
   const origTeacher = origTeacherSel.value;
   const day = parseInt(daySel.value, 10) || 1;
   const rocDateStr = daySel.selectedOptions[0]?.dataset.roc || '';
@@ -1126,15 +1254,20 @@ function findAndRenderSubRecommendations() {
   Object.keys(roster).forEach(candTeacher => {
     if (candTeacher === origTeacher) return; // 排除委託人自己
 
-    // 1. 檢核該教師在當天該節是否為絕對空堂
+    // 1. 檢核該教師在當天該節是否為絕對空堂且非請假中
     const dynamicSlots = getTeacherDynamicSlotsOnDate(candTeacher, rocDateStr, day);
-    if (dynamicSlots[origPeriod] !== null) return; // 已佔用，跳過！
+    const leavePeriods = getTeacherLeavePeriodsOnDate(candTeacher, rocDateStr);
+    if (dynamicSlots[origPeriod] !== null || leavePeriods.has(origPeriod)) return; // 已佔用或請假中，跳過！
 
     // 2. 分析代課後的最高連續上課節數
     const maxConsec = calcMaxConsecutive(dynamicSlots, origPeriod);
 
     let score = 100;
     const badges = [];
+    if (leavePeriods.size > 0) {
+      score -= 80;
+      badges.push({ text: `當日請假(${leavePeriods.size}節)⚠️`, bg: 'bg-rose-100 text-rose-800 font-bold border border-rose-300' });
+    }
 
     // 權重 1: 同領域學科
     const candSubj = roster[candTeacher]?.subject || '';
@@ -1181,6 +1314,7 @@ function findAndRenderSubRecommendations() {
       badges: badges,
       maxConsec: maxConsec,
       dynamicSlots: dynamicSlots,
+      leavePeriods: leavePeriods,
       targetSlot: origPeriod
     });
   });
@@ -1208,6 +1342,8 @@ function findAndRenderSubRecommendations() {
       const slotVal = r.dynamicSlots[p];
       if (isTarget) {
         miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★代課點">★代</div>`;
+      } else if (r.leavePeriods && r.leavePeriods.has(p)) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-amber-300 text-amber-950 font-black text-[9px] flex items-center justify-center" title="第${p}節：當日請假中">假</div>`;
       } else if (slotVal) {
         const cName = slotVal.split(' ')[0] || '課';
         miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
@@ -1226,6 +1362,8 @@ function findAndRenderSubRecommendations() {
       const slotVal = r.dynamicSlots[p];
       if (isTarget) {
         miniBarHtml += `<div class="w-5 h-5 rounded bg-emerald-500 text-white font-black text-[9px] flex items-center justify-center ring-1 ring-emerald-300" title="第${p}節：★代課點">★代</div>`;
+      } else if (r.leavePeriods && r.leavePeriods.has(p)) {
+        miniBarHtml += `<div class="w-5 h-5 rounded bg-amber-300 text-amber-950 font-black text-[9px] flex items-center justify-center" title="第${p}節：當日請假中">假</div>`;
       } else if (slotVal) {
         const cName = slotVal.split(' ')[0] || '課';
         miniBarHtml += `<div class="w-5 h-5 rounded bg-slate-700 text-slate-200 font-bold text-[8px] flex items-center justify-center truncate" title="第${p}節已有課：${slotVal}">${cName}</div>`;
@@ -1316,9 +1454,14 @@ async function handleAddSubSubmit(e) {
   const courseVal = document.getElementById('subOrigCourseSelect')?.value;
 
   const subTeacher = document.getElementById('subTargetTeacher')?.value.trim();
-  const feeType = document.getElementById('subFeeType')?.value;
+  const feeType = document.getElementById('subFeeType')?.value || '公假';
   const docNo = document.getElementById('subDocNo')?.value.trim();
   const reason = document.getElementById('subReason')?.value.trim();
+
+  if (feeType === '特殊專案' && currentUser.role !== 'admin') {
+    alert('🚫 【權限管制】：「特殊專案」僅限課務組長排代，一般教師請選擇其他假別！');
+    return;
+  }
 
   if (!courseVal) {
     alert('⚠️ 委託教師在該日無排定課堂，無法委託代課！請換日期。');
@@ -1338,11 +1481,20 @@ async function handleAddSubSubmit(e) {
   const [origPeriodStr, origClassId, origSubject] = courseVal.split('|');
   const origPeriod = parseInt(origPeriodStr, 10);
 
-  // 1. 檢核受託人該節是否真的是完全空堂 (防幽靈分身排課)
+  // 1. 檢核受託人該節是否真的是完全空堂且非請假中 (防幽靈分身排課)
   const dynamicSlots = getTeacherDynamicSlotsOnDate(subTeacher, rocDate, dayOfWeek);
+  const subLeavePeriods = getTeacherLeavePeriodsOnDate(subTeacher, rocDate);
+  if (subLeavePeriods.has(origPeriod)) {
+    alert(`❌ 【請假衝突阻斷】：【${subTeacher} 老師】在 ${rocDate} 第${origPeriod}節 正在請假，無法接手代課！`);
+    return;
+  }
   if (dynamicSlots[origPeriod] !== null) {
     alert(`❌ 【撞堂阻斷】：【${subTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已經排有課堂或代課任務，無法再接代課！`);
     return;
+  }
+  if (subLeavePeriods.size > 0) {
+    const ok = window.confirm(`⚠️ 【當日請假提醒】\n【${subTeacher} 老師】在 ${rocDate} 當天已有 ${subLeavePeriods.size} 節請假紀錄。\n若該師為半日請假確認可到校代課，請按確定繼續；否則請改派其他同仁。`);
+    if (!ok) return;
   }
 
   // 2. 檢核該課堂是否已被重複委託 (防一課雙委託)
@@ -1377,8 +1529,27 @@ async function handleAddSubSubmit(e) {
   }
 
   const roster = window.TEACHER_ROSTER || {};
-  const isPublicFee = (feeType === '公假代課');
-  const hourlyRate = isPublicFee ? 455 : 0;
+  const rates = typeof getFeishaRates === 'function'
+    ? getFeishaRates()
+    : { regularHourlyRate: 455, eighthHourlyRate: 500 };
+  const rawRateInput = parseInt(document.getElementById('subHourlyRate')?.value, 10);
+  let hourlyRate = !isNaN(rawRateInput) && rawRateInput >= 0
+    ? rawRateInput
+    : (typeof getDefaultHourlyRate === 'function' ? getDefaultHourlyRate(feeType, origPeriod) : rates.regularHourlyRate);
+
+  // 非組長單價防呆：僅允許標準費率（第8節固定第8節單價；日間病假/其它可為公費或自理$0；其餘假別依標準單價）
+  if (!isAdmin) {
+    if (origPeriod === 8) {
+      hourlyRate = rates.eighthHourlyRate;
+    } else if (feeType === '病假' || feeType === '其它') {
+      if (hourlyRate !== 0 && hourlyRate !== rates.regularHourlyRate) {
+        alert(`⚠️ 一般教師僅可選用標準鐘點單價（$${rates.regularHourlyRate} 或自理 $0）；若有特殊價錢請洽課務組長調整！`);
+        return;
+      }
+    } else {
+      hourlyRate = getDefaultHourlyRate(feeType, origPeriod);
+    }
+  }
 
   // 4. 建立標準 tasks 母表物件 (16 欄架構)
   const newTask = {
@@ -1415,13 +1586,17 @@ async function handleAddSubSubmit(e) {
   updateSubOrigCourseOptions();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
   if (typeof renderTasksTable === 'function') renderTasksTable();
+  if (typeof renderReportTable === 'function') renderReportTable();
 
   // 6. 同步至 Google 試算表 tasks 分頁
-  syncTaskToCloud(newTask);
+  const cloudRes = await syncTaskToCloud(newTask);
+  const cloudHint = (cloudRes && cloudRes.success)
+    ? '☁️ 已同步寫入雲端試算表。'
+    : `⚠️ 雲端同步未完成（${cloudRes?.error || '離線模式'}），資料已暫存本機，請檢查網路連線！`;
 
   document.getElementById('subReason').value = '';
   document.getElementById('subDocNo').value = '';
-  alert(`✅ 代課委託已成功登記！\n【${origTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已由【${subTeacher} 老師】接手代課。\n全校課表已即時連動更新！`);
+  alert(`✅ 代課委託已成功登記！\n【${origTeacher} 老師】在 ${rocDate} 第${origPeriod}節 已由【${subTeacher} 老師】接手代課。\n全校課表已即時連動更新！\n${cloudHint}`);
 }
 
 // 渲染自辦代課審計清冊
@@ -1449,7 +1624,11 @@ function renderSubstitutesTable() {
   let html = '';
   selfTasks.forEach((t, idx) => {
     const canCancel = (isAdmin || (currentUser.role === 'teacher' && t.origTeacher === teacherName));
-    const isPublic = (t.feeType === '公假代課');
+    const ltCfg = typeof getLeaveTypeConfig === 'function'
+      ? getLeaveTypeConfig(t.feeType, t.reason)
+      : { label: t.feeType || '公假', badgeClass: 'bg-emerald-100 text-emerald-900 border border-emerald-300' };
+    const rateNum = Number(t.hourlyRate) || 0;
+    const rateLabel = rateNum > 0 ? `$${rateNum}` : '自理$0';
 
     html += `
       <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
@@ -1467,9 +1646,9 @@ function renderSubstitutesTable() {
         <td class="py-2.5 px-3 text-center font-bold text-emerald-800">
           ${t.subTeacher}
         </td>
-        <td class="py-2.5 px-3">
-          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${isPublic ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-slate-100 text-slate-700'}">
-            ${t.feeType}
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${ltCfg.badgeClass}" title="${t.feeType || ''}">
+            ${ltCfg.label} (${rateLabel})
           </span>
         </td>
         <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600">
@@ -1478,14 +1657,19 @@ function renderSubstitutesTable() {
         <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${t.reason || ''}">
           ${t.reason || '無'}
         </td>
-        <td class="py-2.5 px-3 text-center">
-          ${canCancel ? `
-            <button onclick="handleCancelSub('${t.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
-              撤銷
+        <td class="py-2.5 px-3 text-center whitespace-nowrap">
+          <div class="inline-flex items-center gap-1">
+            <button onclick="openGoogleCalendarForTask('${t.id || idx}')" class="px-2 py-1 text-[11px] font-bold rounded ${String(t.calendarStatus || '').startsWith('已同步') ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-300'} transition cursor-pointer" title="${String(t.calendarStatus || '').startsWith('已同步') ? '已同步學校日曆（點擊亦可另存個人日曆）' : '加入個人 Google 日曆'}">
+              ${String(t.calendarStatus || '').startsWith('已同步') ? '📅✓' : '📅'}
             </button>
-          ` : `
-            <span class="text-slate-400 text-[11px]">無權限</span>
-          `}
+            ${canCancel ? `
+              <button onclick="handleCancelSub('${t.id || idx}')" class="px-2.5 py-1 text-[11px] font-bold rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs cursor-pointer">
+                撤銷
+              </button>
+            ` : `
+              <span class="text-slate-400 text-[11px]">無權限</span>
+            `}
+          </div>
         </td>
       </tr>
     `;
@@ -1543,38 +1727,30 @@ async function handleCancelSub(taskIdOrIndex) {
   updateSubOrigCourseOptions();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
   if (typeof renderTasksTable === 'function') renderTasksTable();
+  if (typeof renderReportTable === 'function') renderReportTable();
+  let cloudHint = '';
+  if (targetTask.id && typeof deleteTaskFromCloud === 'function') {
+    const cloudRes = await deleteTaskFromCloud(targetTask.id);
+    cloudHint = (cloudRes && cloudRes.success)
+      ? '\n☁️ 雲端試算表已同步移除。'
+      : `\n⚠️ 雲端同步未完成（${cloudRes?.error || '離線模式'}），本機已先還原。`;
+  }
 
-  alert('✅ 該筆代課已成功撤銷，課表已立即還原為原任課狀態！');
+  alert(`✅ 該筆代課已成功撤銷，課表已立即還原為原任課狀態！${cloudHint}`);
 }
 
-function syncTaskToCloud(taskData) {
-  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-  if (!apiUrl || !apiUrl.startsWith('http')) return;
-
-  fetch(apiUrl, {
-    method: 'POST',
-    mode: 'no-cors',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'batchSyncTasks',
-      tasks: [taskData]
-    })
-  }).catch(err => console.warn('同步代課至雲端受阻：', err));
+async function syncTaskToCloud(taskData) {
+  if (typeof syncTasksBatchToCloud === 'function') {
+    return await syncTasksBatchToCloud([taskData]);
+  }
+  return { success: false, offline: true, error: '雲端橋接模組未載入' };
 }
 
-function syncSwapToCloud(swapData) {
-  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-  if (!apiUrl || !apiUrl.startsWith('http')) return;
-
-  fetch(apiUrl, {
-    method: 'POST',
-    mode: 'no-cors',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'addSwap',
-      swapData: swapData
-    })
-  }).catch(err => console.warn('同步調課至雲端時連線受阻：', err));
+async function syncSwapToCloud(swapData) {
+  if (typeof addSwapToCloud === 'function') {
+    return await addSwapToCloud(swapData);
+  }
+  return { success: false, offline: true, error: '雲端橋接模組未載入' };
 }
 
 // 註冊至全域 window
@@ -1598,6 +1774,9 @@ window.handleAddSwapSubmit = handleAddSwapSubmit;
 window.handleCancelSwap = handleCancelSwap;
 
 // 代課 (Substitute)
+window.syncModule3RoleLocks = syncModule3RoleLocks;
+window.getTeacherLeavePeriodsOnDate = getTeacherLeavePeriodsOnDate;
+window.onSubFeeTypeChange = onSubFeeTypeChange;
 window.initSubFormControls = initSubFormControls;
 window.updateSubOrigDayOptions = updateSubOrigDayOptions;
 window.updateSubOrigCourseOptions = updateSubOrigCourseOptions;

@@ -8,7 +8,8 @@ const STORAGE_KEY_TASKS = 'feisha_tasks_115_1';
 const STORAGE_KEY_SWAPS = 'feisha_swaps_115_1';
 const STORAGE_KEY_CONFIG = 'feisha_config_115_1';
 const STORAGE_KEY_CUSTOM_ROSTER = 'feisha_teacher_roster_115_1';
-const SESSION_KEY_AUTH = 'feisha_current_session_115_1';
+const SESSION_KEY_AUTH = window.FEISHA_SESSION_KEY || 'feisha_auth_user';
+const LEGACY_SESSION_KEY_AUTH = window.FEISHA_LEGACY_SESSION_KEY || 'feisha_current_session_115_1';
 
 window.currentUser = {
   role: 'guest',
@@ -28,9 +29,14 @@ window.appData = {
 
 window.addEventListener('DOMContentLoaded', () => {
   try { loadLocalData(); } catch (e) { console.warn('本地快取讀取異常：', e); }
+  try { initSidebarState(); } catch (e) { console.warn(e); }
   try { initAuthSession(); } catch (e) { console.error('身分狀態初始化異常：', e); }
   try { populateLoginTeacherSelect(); } catch (e) { console.warn(e); }
   try { initTeacherSelects(); } catch (e) { console.warn(e); }
+  try { initRateSettingsUI(); } catch (e) { console.warn(e); }
+  try { renderHolidaysSettingsUI(); } catch (e) { console.warn(e); }
+  try { initCalendarSettingsUI(); } catch (e) { console.warn(e); }
+  try { refreshAllLeaveTypeSelects(); } catch (e) { console.warn(e); }
   try { renderRosterTable(); } catch (e) { console.warn(e); }
 
   try {
@@ -73,7 +79,18 @@ function loadLocalData() {
 // RBAC 三層身分控制 (Session-based)
 // ==========================================
 function initAuthSession() {
-  const sessionStr = sessionStorage.getItem(SESSION_KEY_AUTH);
+  let sessionStr = sessionStorage.getItem(SESSION_KEY_AUTH);
+  // 向下相容舊版 Session Key，自動搬移
+  if (!sessionStr) {
+    const legacy = sessionStorage.getItem(LEGACY_SESSION_KEY_AUTH);
+    if (legacy) {
+      sessionStr = legacy;
+      try {
+        sessionStorage.setItem(SESSION_KEY_AUTH, legacy);
+        sessionStorage.removeItem(LEGACY_SESSION_KEY_AUTH);
+      } catch (e) {}
+    }
+  }
   if (sessionStr) {
     try {
       const parsed = JSON.parse(sessionStr);
@@ -127,13 +144,29 @@ function applyRbacPermissions() {
   }
 
   renderAuthHeaderUi();
+  if (typeof refreshAllLeaveTypeSelects === 'function') refreshAllLeaveTypeSelects();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
 }
 
 function renderAuthHeaderUi() {
   const container = document.getElementById('authStatusContainer');
-  if (!container) return;
+  const mobileBadge = document.getElementById('mobileRoleBadge');
   const role = window.currentUser.role;
+
+  if (mobileBadge) {
+    if (role === 'admin') {
+      mobileBadge.textContent = '👑 課務組長（最高權限）';
+      mobileBadge.className = 'text-[10px] text-amber-300 font-bold truncate';
+    } else if (role === 'teacher') {
+      mobileBadge.textContent = `👤 ${window.currentUser.teacherName || '教師'} 老師`;
+      mobileBadge.className = 'text-[10px] text-indigo-300 font-bold truncate';
+    } else {
+      mobileBadge.textContent = '一般訪客模式';
+      mobileBadge.className = 'text-[10px] text-slate-400 truncate';
+    }
+  }
+
+  if (!container) return;
 
   if (role === 'guest') {
     container.innerHTML = `
@@ -206,6 +239,56 @@ function switchTab(tabId) {
   if (tabId === 'module2' && typeof renderTasksTable === 'function') renderTasksTable();
   if (tabId === 'module3' && typeof renderSwapsTable === 'function') renderSwapsTable();
   if (tabId === 'module5' && typeof renderReportTable === 'function') renderReportTable();
+  closeMobileSidebar();
+}
+
+// ==========================================
+// 側邊欄收合控制 (桌機圖示列 / 手機漢堡抽屜)
+// ==========================================
+const STORAGE_KEY_SIDEBAR_COLLAPSED = 'feisha_sidebar_collapsed_115_1';
+
+function initSidebarState() {
+  const sidebar = document.getElementById('mainSidebar');
+  const toggleBtn = document.getElementById('desktopSidebarToggleBtn');
+  if (!sidebar) return;
+  try {
+    const collapsed = localStorage.getItem(STORAGE_KEY_SIDEBAR_COLLAPSED) === '1';
+    if (collapsed) {
+      sidebar.classList.add('sidebar-collapsed');
+      if (toggleBtn) toggleBtn.textContent = '▶';
+    }
+  } catch (e) {}
+}
+
+function toggleDesktopSidebar() {
+  const sidebar = document.getElementById('mainSidebar');
+  const toggleBtn = document.getElementById('desktopSidebarToggleBtn');
+  if (!sidebar) return;
+  const isNowCollapsed = sidebar.classList.toggle('sidebar-collapsed');
+  if (toggleBtn) toggleBtn.textContent = isNowCollapsed ? '▶' : '◀';
+  try {
+    localStorage.setItem(STORAGE_KEY_SIDEBAR_COLLAPSED, isNowCollapsed ? '1' : '0');
+  } catch (e) {}
+}
+
+function toggleMobileSidebar() {
+  const sidebar = document.getElementById('mainSidebar');
+  const backdrop = document.getElementById('mobileSidebarBackdrop');
+  if (!sidebar) return;
+  const isOpen = !sidebar.classList.contains('-translate-x-full');
+  if (isOpen) {
+    closeMobileSidebar();
+  } else {
+    sidebar.classList.remove('-translate-x-full');
+    if (backdrop) backdrop.classList.remove('hidden');
+  }
+}
+
+function closeMobileSidebar() {
+  const sidebar = document.getElementById('mainSidebar');
+  const backdrop = document.getElementById('mobileSidebarBackdrop');
+  if (sidebar) sidebar.classList.add('-translate-x-full');
+  if (backdrop) backdrop.classList.add('hidden');
 }
 
 // 登入彈窗邏輯
@@ -252,69 +335,19 @@ function populateLoginTeacherSelect() {
   });
 }
 
-function handleTeacherLogin(e) {
-  e.preventDefault();
-  const sel = document.getElementById('loginTeacherSelect');
-  const pinInput = document.getElementById('loginTeacherPin');
-  if (!sel || !pinInput) return;
-
-  const tName = sel.value;
-  const enteredPin = pinInput.value.trim();
-  const roster = window.TEACHER_ROSTER || {};
-  const correctPin = String(roster[tName]?.password || '1234').trim();
-
-  if (enteredPin === correctPin) {
-    window.currentUser = { role: 'teacher', teacherName: tName };
-    sessionStorage.setItem(SESSION_KEY_AUTH, JSON.stringify(window.currentUser));
-    pinInput.value = '';
-    closeLoginModal();
-    applyRbacPermissions();
-
-    if (typeof setViewMode === 'function') setViewMode('teacher');
-    const targetSel = document.getElementById('targetSelect');
-    if (targetSel) {
-      targetSel.value = tName;
-      if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
-    }
-
-    const origTeacherSelect = document.getElementById('swapOrigTeacher');
-    if (origTeacherSelect) origTeacherSelect.value = tName;
-
-    alert(`👋 歡迎 ${tName} 老師登入！\n已為您切換至個人課表，並解鎖「模組 3：同仁自辦互調課」。`);
-  } else {
-    alert('❌ 調課密碼不正確！\n預設密碼為 1234，若忘記密碼請洽課務組長重置。');
-  }
-}
-
-function handleAdminLogin(e) {
-  e.preventDefault();
-  const pwdInput = document.getElementById('loginAdminPassword');
-  if (!pwdInput) return;
-
-  const enteredPwd = pwdInput.value.trim();
-  const correctPwd = String(window.FEISHA_SYSTEM_CONFIG?.adminPassword || 'fatman').trim();
-
-  if (enteredPwd === correctPwd) {
-    window.currentUser = { role: 'admin', teacherName: '課務組長' };
-    sessionStorage.setItem(SESSION_KEY_AUTH, JSON.stringify(window.currentUser));
-    pwdInput.value = '';
-    closeLoginModal();
-    applyRbacPermissions();
-    renderRosterTable();
-
-    alert('🔓 課務組長身分驗證成功！\n已為您解鎖系統 6 大模組之完整最高管理權限。');
-  } else {
-    alert('❌ 組長管理密碼不正確！');
-  }
-}
-
 function logout() {
   if (window.confirm('確定要登出目前身分嗎？')) {
-    sessionStorage.removeItem(SESSION_KEY_AUTH);
+    try {
+      sessionStorage.removeItem(SESSION_KEY_AUTH);
+      sessionStorage.removeItem(LEGACY_SESSION_KEY_AUTH);
+    } catch (e) {}
     window.currentUser = { role: 'guest', teacherName: null };
-    applyRbacPermissions();
+    if (typeof forceSyncAuthUI === 'function') forceSyncAuthUI();
+    else applyRbacPermissions();
+    if (typeof switchTab === 'function') switchTab('module1');
     if (typeof setViewMode === 'function') setViewMode('class');
-    renderRosterTable();
+    if (typeof renderRosterTable === 'function') renderRosterTable();
+    if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
     alert('🔒 已安全登出，回到一般訪客課表檢視模式。');
   }
 }
@@ -327,59 +360,6 @@ function openChangePasswordModal() {
 function closeChangePasswordModal() {
   const modal = document.getElementById('changePasswordModal');
   if (modal) modal.classList.add('hidden');
-}
-
-function handleChangePasswordSubmit(e) {
-  e.preventDefault();
-  if (window.currentUser.role !== 'teacher' || !window.currentUser.teacherName) {
-    alert('非教師身分無法修改密碼！');
-    return;
-  }
-
-  const oldPin = document.getElementById('changeOldPin').value.trim();
-  const newPin = document.getElementById('changeNewPin').value.trim();
-  const confirmPin = document.getElementById('changeConfirmPin').value.trim();
-  const tName = window.currentUser.teacherName;
-  const roster = window.TEACHER_ROSTER || {};
-  const currentPin = String(roster[tName]?.password || '1234').trim();
-
-  if (oldPin !== currentPin) {
-    alert('❌ 目前密碼輸入錯誤！');
-    return;
-  }
-  if (!newPin || newPin.length < 4) {
-    alert('⚠️ 新密碼至少需為 4 碼！');
-    return;
-  }
-  if (newPin !== confirmPin) {
-    alert('❌ 兩次新密碼輸入不一致！');
-    return;
-  }
-
-  if (roster[tName]) {
-    roster[tName].password = newPin;
-    localStorage.setItem(STORAGE_KEY_CUSTOM_ROSTER, JSON.stringify(roster));
-  }
-
-  const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-  if (apiUrl && apiUrl.startsWith('http')) {
-    fetch(apiUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'updateTeacherPassword',
-        teacherName: tName,
-        newPassword: newPin
-      })
-    });
-  }
-
-  document.getElementById('changeOldPin').value = '';
-  document.getElementById('changeNewPin').value = '';
-  document.getElementById('changeConfirmPin').value = '';
-  closeChangePasswordModal();
-  alert(`✅ 【${tName} 老師】您的調課密碼已成功更新！請妥善保存。`);
 }
 
 function initTeacherSelects() {
@@ -413,6 +393,8 @@ function renderRosterTable() {
       return `週${dayNameMap[parts[0]] || parts[0]}(${parts[1] || ''})`;
     }).join('、');
 
+    const teacherEmail = typeof getTeacherEmail === 'function' ? getTeacherEmail(name) : (teacher.email || '');
+
     html += `
       <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
         <td class="py-2.5 px-3 font-bold text-slate-800">${name}</td>
@@ -420,6 +402,11 @@ function renderRosterTable() {
         <td class="py-2.5 px-3 text-center font-mono font-semibold">${teacher.baseHours || 16}</td>
         <td class="py-2.5 px-3 text-center font-mono font-bold text-amber-700">+${teacher.overloadHours || 0}</td>
         <td class="py-2.5 px-3 text-[11px] text-indigo-700 font-semibold">${periodsFormatted || '無固定兼課'}</td>
+        <td class="py-2 px-3">
+          ${isAdmin ? `
+            <input type="email" value="${teacherEmail}" onchange="onTeacherEmailInputChange('${name}', this.value)" placeholder="輸入 Gmail 以接收日曆提醒..." class="w-full min-w-[180px] px-2.5 py-1 rounded-md border border-slate-300 bg-white font-mono text-[11px] text-slate-800 focus:ring-2 focus:ring-indigo-500">
+          ` : `<span class="text-slate-400 font-mono text-[11px]">${teacherEmail ? '已設定' : '未設定'}</span>`}
+        </td>
         <td class="py-2.5 px-3 text-center">
           ${isAdmin ? `
             <button onclick="adminResetTeacherPassword('${name}')" class="px-2 py-1 text-[11px] font-bold rounded bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition shadow-2xs cursor-pointer">
@@ -438,92 +425,285 @@ function adminResetTeacherPassword(teacherName) {
     alert('請先以課務組長身分登入！');
     return;
   }
+  if (typeof resetTeacherPinCloud === 'function') {
+    resetTeacherPinCloud(teacherName);
+    return;
+  }
   if (window.confirm(`確定要將【${teacherName} 老師】的調課密碼復原為預設「1234」嗎？`)) {
     const roster = window.TEACHER_ROSTER || {};
     if (roster[teacherName]) {
       roster[teacherName].password = '1234';
       localStorage.setItem(STORAGE_KEY_CUSTOM_ROSTER, JSON.stringify(roster));
     }
-    const apiUrl = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-    if (apiUrl && apiUrl.startsWith('http')) {
-      fetch(apiUrl, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'updateTeacherPassword', teacherName: teacherName, newPassword: '1234' })
-      }).then(() => alert(`✅ 【${teacherName} 老師】密碼已重設為 1234！`));
-    } else {
-      alert(`✅ 【${teacherName} 老師】密碼已在本機重設為 1234！`);
-    }
+    alert(`✅ 【${teacherName} 老師】密碼已在本機重設為 1234！`);
   }
 }
 
-async function pullFromCloud() {
-  const url = window.FEISHA_SYSTEM_CONFIG?.apiUrl;
-  if (!url || !url.startsWith('http') || !url.includes('/exec')) {
-    alert('⚠️ 系統底層常數未正確設定 Google Apps Script Web App 網址！');
+// ==========================================
+// 鐘點費率設定與全系統假別選單同步
+// ==========================================
+function initRateSettingsUI() {
+  if (typeof getFeishaRates !== 'function') return;
+  const rates = getFeishaRates();
+  const regInput = document.getElementById('settingRegularRate');
+  const eighthInput = document.getElementById('settingEighthRate');
+  const ovInput = document.getElementById('settingOverloadRate');
+  if (regInput) regInput.value = rates.regularHourlyRate;
+  if (eighthInput) eighthInput.value = rates.eighthHourlyRate;
+  if (ovInput) ovInput.value = rates.overloadHourlyRate;
+}
+
+function handleSaveRateSettings(e) {
+  if (e) e.preventDefault();
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可修改鐘點費率基準！');
+    return;
+  }
+  const reg = parseInt(document.getElementById('settingRegularRate')?.value, 10);
+  const eighth = parseInt(document.getElementById('settingEighthRate')?.value, 10);
+  const ov = parseInt(document.getElementById('settingOverloadRate')?.value, 10);
+
+  if (isNaN(reg) || reg < 0 || isNaN(eighth) || eighth < 0 || isNaN(ov) || ov < 0) {
+    alert('⚠️ 請輸入大於或等於 0 的有效金額！');
     return;
   }
 
-  const pullBtn = document.querySelector("button[onclick='pullFromCloud()']");
-  let origText = '';
-  if (pullBtn) {
-    origText = pullBtn.innerHTML;
-    pullBtn.innerHTML = '<span>⏳ 正在從試算表拉取資料...</span>';
-    pullBtn.disabled = true;
+  const saved = saveFeishaRates({
+    regularHourlyRate: reg,
+    eighthHourlyRate: eighth,
+    overloadHourlyRate: ov
+  });
+  initRateSettingsUI();
+  refreshAllLeaveTypeSelects();
+  if (typeof renderReportTable === 'function') renderReportTable();
+  alert(`✅ 鐘點費率基準已更新並套用全系統！\n• 日間第 1~7 節：$${saved.regularHourlyRate}\n• 第 8 節課輔：$${saved.eighthHourlyRate}\n• 兼課超鐘點：$${saved.overloadHourlyRate}`);
+}
+
+function handleResetRateSettings() {
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可重設鐘點費率基準！');
+    return;
+  }
+  const defs = window.FEISHA_DEFAULT_RATES || { regularHourlyRate: 455, eighthHourlyRate: 500, overloadHourlyRate: 455 };
+  saveFeishaRates(defs);
+  initRateSettingsUI();
+  refreshAllLeaveTypeSelects();
+  if (typeof renderReportTable === 'function') renderReportTable();
+  alert(`🔄 已恢復系統預設費率（日間 $${defs.regularHourlyRate}／第 8 節 $${defs.eighthHourlyRate}／兼課 $${defs.overloadHourlyRate}）。`);
+}
+
+function applyQuickRate(inputId, preset) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const rates = typeof getFeishaRates === 'function'
+    ? getFeishaRates()
+    : { regularHourlyRate: 455, eighthHourlyRate: 500, overloadHourlyRate: 455 };
+
+  if (preset === 'regular') input.value = rates.regularHourlyRate;
+  else if (preset === 'eighth') input.value = rates.eighthHourlyRate;
+  else if (preset === 'zero') input.value = 0;
+
+  input.classList.add('ring-2', 'ring-indigo-400');
+  setTimeout(() => input.classList.remove('ring-2', 'ring-indigo-400'), 600);
+}
+
+function refreshAllLeaveTypeSelects() {
+  if (typeof populateLeaveTypeSelect !== 'function') return;
+  const isAdmin = window.currentUser?.role === 'admin';
+
+  // 1. 模組 2 篩選器
+  const filterSel = document.getElementById('tasksFeeFilter');
+  if (filterSel) {
+    populateLeaveTypeSelect(filterSel, { includeAll: true, includeAdminOnly: true, showPriceHint: false });
   }
 
-  try {
-    const res = await fetch(url, { method: 'GET' });
-    const data = await res.json();
+  // 2. 模組 2 手動新增
+  const manualSel = document.getElementById('manualFeeType');
+  if (manualSel) {
+    populateLeaveTypeSelect(manualSel, { includeAll: false, includeAdminOnly: true, showPriceHint: true });
+  }
 
-    if (data.status !== 'success') {
-      throw new Error(data.message || '後端試算表回傳錯誤狀態');
+  // 3. 模組 3 自辦代課 (僅組長可選特殊專案)
+  const subSel = document.getElementById('subFeeType');
+  if (subSel) {
+    populateLeaveTypeSelect(subSel, { includeAll: false, includeAdminOnly: isAdmin, showPriceHint: true });
+    const hint = document.getElementById('subFeeRoleHint');
+    if (hint) {
+      hint.textContent = isAdmin ? '(組長權限：已解鎖特殊專案)' : '(特殊專案限組長排代)';
     }
+    if (typeof syncModule3RoleLocks === 'function') syncModule3RoleLocks();
+    if (typeof onSubFeeTypeChange === 'function') onSubFeeTypeChange();
+  }
 
-    if (Array.isArray(data.tasks)) {
-      window.appData.tasks = data.tasks;
-      localStorage.setItem(STORAGE_KEY_TASKS, JSON.stringify(data.tasks));
-    }
-    if (Array.isArray(data.swaps)) {
-      window.appData.swaps = data.swaps;
-      localStorage.setItem(STORAGE_KEY_SWAPS, JSON.stringify(data.swaps));
-    }
-    if (data.roster && typeof data.roster === 'object' && Object.keys(data.roster).length > 0) {
-      window.TEACHER_ROSTER = data.roster;
-      localStorage.setItem(STORAGE_KEY_CUSTOM_ROSTER, JSON.stringify(data.roster));
-    }
-
-    if (typeof initTeacherSelects === 'function') initTeacherSelects();
-    if (typeof renderRosterTable === 'function') renderRosterTable();
-    if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
-    if (typeof renderTasksTable === 'function') renderTasksTable();
-    if (typeof renderSwapsTable === 'function') renderSwapsTable();
-    if (typeof renderReportTable === 'function') renderReportTable();
-
-    alert(`✅ 雲端資料同步成功！\n\n• 排代課堂：${data.tasks ? data.tasks.length : 0} 筆\n• 互調課紀錄：${data.swaps ? data.swaps.length : 0} 筆\n全校課表與教師編制已對齊！`);
-  } catch (err) {
-    console.error('拉取資料失敗：', err);
-    alert('❌ 從 Google 試算表拉取資料失敗：\n' + err.message + '\n\n排查提示：請確認 Apps Script 部署作業存取權限已設為「任何人 (Anyone)」。');
-  } finally {
-    if (pullBtn) {
-      pullBtn.innerHTML = origText;
-      pullBtn.disabled = false;
-    }
+  // 4. 模組 4 智慧排代矩陣 (組長專屬)
+  const matrixSel = document.getElementById('matrixFeeType');
+  if (matrixSel) {
+    populateLeaveTypeSelect(matrixSel, { includeAll: false, includeAdminOnly: true, showPriceHint: true });
+    if (typeof onMatrixFeeTypeChange === 'function') onMatrixFeeTypeChange();
   }
 }
 
-// 註冊至全域 window
+// ==========================================
+// 國定假日／停課日管理 (連動 5-7 兼課超鐘點)
+// ==========================================
+function renderHolidaysSettingsUI() {
+  const container = document.getElementById('holidaysTagsList');
+  if (!container || typeof getFeishaHolidays !== 'function') return;
+  const list = getFeishaHolidays();
+  if (list.length === 0) {
+    container.innerHTML = '<span class="text-slate-400 text-xs">目前未設定任何停課日或國定假日。</span>';
+    return;
+  }
+  const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
+  container.innerHTML = list.map(h => {
+    const y = parseInt(h.date.slice(0, 3), 10) + 1911;
+    const m = parseInt(h.date.slice(3, 5), 10);
+    const d = parseInt(h.date.slice(5, 7), 10);
+    const dt = new Date(y, m - 1, d);
+    const dow = !isNaN(dt.getTime()) ? `週${dayNames[dt.getDay()]}` : '';
+    const readable = `${h.date.slice(0, 3)}/${h.date.slice(3, 5)}/${h.date.slice(5, 7)}`;
+    return `
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-950 border border-amber-300 font-bold shadow-2xs">
+        <span class="font-mono text-amber-800">${readable} (${dow})</span>
+        <span>${h.name}</span>
+        <button type="button" onclick="handleRemoveHoliday('${h.date}')" class="ml-0.5 w-4 h-4 rounded-full bg-amber-200/80 hover:bg-rose-500 hover:text-white text-amber-900 flex items-center justify-center text-[10px] font-black transition cursor-pointer" title="移除此停課日">✕</button>
+      </span>
+    `;
+  }).join('');
+}
+
+function handleAddHoliday(e) {
+  if (e) e.preventDefault();
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可管理停課／假日設定！');
+    return;
+  }
+  const dateInput = document.getElementById('newHolidayDate');
+  const nameInput = document.getElementById('newHolidayName');
+  const rawDate = (dateInput?.value || '').replace(/[^0-9]/g, '');
+  const name = (nameInput?.value || '').trim();
+  if (rawDate.length !== 7) {
+    alert('⚠️ 請輸入正確的 7 碼民國年日期（例如：1151113）！');
+    return;
+  }
+  if (!name) {
+    alert('⚠️ 請填寫假日或停課事由名稱！');
+    return;
+  }
+  const list = getFeishaHolidays().filter(h => h.date !== rawDate);
+  list.push({ date: rawDate, name });
+  saveFeishaHolidays(list);
+  if (dateInput) dateInput.value = '';
+  if (nameInput) nameInput.value = '';
+  renderHolidaysSettingsUI();
+  if (typeof renderReportTable === 'function') renderReportTable();
+}
+
+function handleRemoveHoliday(rocDate) {
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可管理停課／假日設定！');
+    return;
+  }
+  const list = getFeishaHolidays().filter(h => h.date !== rocDate);
+  saveFeishaHolidays(list);
+  renderHolidaysSettingsUI();
+  if (typeof renderReportTable === 'function') renderReportTable();
+}
+
+function handleResetHolidays() {
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可管理停課／假日設定！');
+    return;
+  }
+  saveFeishaHolidays(window.FEISHA_DEFAULT_HOLIDAYS || []);
+  renderHolidaysSettingsUI();
+  if (typeof renderReportTable === 'function') renderReportTable();
+  alert('🔄 已恢復 115-1 預設國定假日清單！');
+}
+
+// ==========================================
+// Google 日曆設定與教師通知信箱介面控制
+// ==========================================
+function initCalendarSettingsUI() {
+  if (typeof getCalendarConfig !== 'function') return;
+  const cfg = getCalendarConfig();
+  const idEl = document.getElementById('settingCalendarId');
+  const remEl = document.getElementById('settingReminderMinutes');
+  const autoEl = document.getElementById('settingCalAutoSync');
+  const swapEl = document.getElementById('settingCalSyncSwaps');
+  const guestEl = document.getElementById('settingCalInviteGuests');
+
+  if (idEl) idEl.value = cfg.calendarId || '';
+  if (remEl) remEl.value = String(cfg.reminderMode || 'fixed_0800');
+  if (autoEl) autoEl.checked = cfg.enableAutoSync !== false;
+  if (swapEl) swapEl.checked = cfg.syncSwaps !== false;
+  if (guestEl) guestEl.checked = cfg.inviteGuests !== false;
+}
+
+function handleSaveCalendarSettings(e) {
+  if (e) e.preventDefault();
+  if (window.currentUser?.role !== 'admin') {
+    alert('❌ 權限限制：僅限課務組長可修改 Google 日曆設定！');
+    return;
+  }
+  const calendarId = document.getElementById('settingCalendarId')?.value.trim() || '';
+  const reminderMode = document.getElementById('settingReminderMinutes')?.value || 'fixed_0800';
+  const enableAutoSync = Boolean(document.getElementById('settingCalAutoSync')?.checked);
+  const syncSwaps = Boolean(document.getElementById('settingCalSyncSwaps')?.checked);
+  const inviteGuests = Boolean(document.getElementById('settingCalInviteGuests')?.checked);
+
+  saveCalendarConfig({ calendarId, reminderMode, reminderMinutes: reminderMode, enableAutoSync, syncSwaps, inviteGuests });
+  const remText = reminderMode === 'fixed_0800'
+    ? '固定當日早上 08:00（早自習為 07:15）'
+    : (reminderMode === '0' ? '關閉' : `上課前 ${reminderMode} 分鐘`);
+  alert(`✅ Google 日曆連動設定已儲存！\n• 手機通知時間：${remText}\n• 邀請當事教師信箱並寄 Email：${inviteGuests ? '已開啟' : '已關閉'}\n• 互調課同步：${syncSwaps ? '已開啟' : '已關閉'}`);
+}
+
+function onTeacherEmailInputChange(teacherName, emailVal) {
+  if (window.currentUser?.role !== 'admin') return;
+  if (typeof saveTeacherEmail === 'function') {
+    saveTeacherEmail(teacherName, emailVal);
+  }
+  if (typeof saveTeacherEmailCloud === 'function') {
+    saveTeacherEmailCloud(teacherName, emailVal);
+  }
+}
+
+function openSharedGoogleCalendar() {
+  const cfg = typeof getCalendarConfig === 'function' ? getCalendarConfig() : {};
+  const cid = cfg.calendarId || window.FEISHA_SYSTEM_CONFIG?.calendarId || '';
+  if (!cid) {
+    alert('⚠️ 尚未設定共用日曆 ID！');
+    return;
+  }
+  const url = `https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(cid)}`;
+  window.open(url, '_blank', 'noopener');
+}
+
+// 註冊至全域 window (登入驗證與雲端同步統一由 js/cloud.js 承接)
 window.switchTab = switchTab;
 window.openLoginModal = openLoginModal;
 window.closeLoginModal = closeLoginModal;
 window.switchLoginRoleTab = switchLoginRoleTab;
-window.handleTeacherLogin = handleTeacherLogin;
-window.handleAdminLogin = handleAdminLogin;
 window.logout = logout;
 window.openChangePasswordModal = openChangePasswordModal;
 window.closeChangePasswordModal = closeChangePasswordModal;
-window.handleChangePasswordSubmit = handleChangePasswordSubmit;
 window.adminResetTeacherPassword = adminResetTeacherPassword;
 window.renderRosterTable = renderRosterTable;
-window.pullFromCloud = pullFromCloud;
+window.initRateSettingsUI = initRateSettingsUI;
+window.handleSaveRateSettings = handleSaveRateSettings;
+window.handleResetRateSettings = handleResetRateSettings;
+window.renderHolidaysSettingsUI = renderHolidaysSettingsUI;
+window.handleAddHoliday = handleAddHoliday;
+window.handleRemoveHoliday = handleRemoveHoliday;
+window.handleResetHolidays = handleResetHolidays;
+window.initCalendarSettingsUI = initCalendarSettingsUI;
+window.handleSaveCalendarSettings = handleSaveCalendarSettings;
+window.onTeacherEmailInputChange = onTeacherEmailInputChange;
+window.openSharedGoogleCalendar = openSharedGoogleCalendar;
+window.applyQuickRate = applyQuickRate;
+window.refreshAllLeaveTypeSelects = refreshAllLeaveTypeSelects;
+window.initSidebarState = initSidebarState;
+window.toggleDesktopSidebar = toggleDesktopSidebar;
+window.toggleMobileSidebar = toggleMobileSidebar;
+window.closeMobileSidebar = closeMobileSidebar;

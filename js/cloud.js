@@ -8,12 +8,16 @@ window.FEISHA_CLOUD = {
   lastSyncTime: null
 };
 
-// 原生定錨路線 A 雲端閘道端點
+// 原生定錨路線 A 雲端閘道端點（沿用 data.js 單一真相來源）
 window.FEISHA_SYSTEM_CONFIG = window.FEISHA_SYSTEM_CONFIG || {
   startDate: '2026-08-31T00:00:00',
   totalWeeks: 21
 };
-window.FEISHA_SYSTEM_CONFIG.apiUrl = 'https://script.google.com/macros/s/AKfycbyLsl1MGZfT6JmUwZ1enB04Fm2BLGhPuV0ZMDeCD_GUdaTTdf75neO30SeIBatEbs6N/exec';
+if (!window.FEISHA_SYSTEM_CONFIG.apiUrl) {
+  window.FEISHA_SYSTEM_CONFIG.apiUrl = 'https://script.google.com/macros/s/AKfycbyLsl1MGZfT6JmUwZ1enB04Fm2BLGhPuV0ZMDeCD_GUdaTTdf75neO30SeIBatEbs6N/exec';
+}
+const CLOUD_SESSION_KEY = window.FEISHA_SESSION_KEY || 'feisha_auth_user';
+const CLOUD_LEGACY_SESSION_KEY = window.FEISHA_LEGACY_SESSION_KEY || 'feisha_current_session_115_1';
 
 // ==========================================
 // 0. 側邊欄雲端連線狀態燈號更新 & 資料正規化工具
@@ -136,6 +140,21 @@ function forceSyncAuthUI() {
     if (viewModeWrap) viewModeWrap.classList.add('hidden');
   }
 
+  // 同步更新手機版頂部身分徽章
+  const mobileBadge = document.getElementById('mobileRoleBadge');
+  if (mobileBadge) {
+    if (role === 'admin') {
+      mobileBadge.textContent = '👑 課務組長（最高權限）';
+      mobileBadge.className = 'text-[10px] text-amber-300 font-bold truncate';
+    } else if (role === 'teacher') {
+      mobileBadge.textContent = `👤 ${user.teacherName || '教師'} 老師`;
+      mobileBadge.className = 'text-[10px] text-indigo-300 font-bold truncate';
+    } else {
+      mobileBadge.textContent = '一般訪客模式';
+      mobileBadge.className = 'text-[10px] text-slate-400 truncate';
+    }
+  }
+
   // 若舊版 app.js 函式存在亦同步呼叫
   if (typeof updateAuthStatusUI === 'function') {
     try { updateAuthStatusUI(); } catch (e) {}
@@ -143,16 +162,21 @@ function forceSyncAuthUI() {
   if (typeof applyRolePermissions === 'function') {
     try { applyRolePermissions(); } catch (e) {}
   }
+  if (typeof refreshAllLeaveTypeSelects === 'function') {
+    try { refreshAllLeaveTypeSelects(); } catch (e) {}
+  }
 }
 
 function handleLogoutCloud() {
-  window.currentUser = { role: 'guest' };
+  window.currentUser = { role: 'guest', teacherName: null };
   try {
-    sessionStorage.removeItem('feisha_auth_user');
+    sessionStorage.removeItem(CLOUD_SESSION_KEY);
+    sessionStorage.removeItem(CLOUD_LEGACY_SESSION_KEY);
   } catch (e) {}
   forceSyncAuthUI();
   if (typeof switchTab === 'function') switchTab('module1');
   if (typeof setViewMode === 'function') setViewMode('class');
+  if (typeof renderRosterTable === 'function') renderRosterTable();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
 }
 
@@ -229,6 +253,7 @@ async function pullFromCloud(silent = false) {
     if (typeof renderMatrixView === 'function') renderMatrixView();
     if (typeof renderMatrixWeeklyAuditTable === 'function') renderMatrixWeeklyAuditTable();
     if (typeof renderRosterTable === 'function') renderRosterTable();
+    if (typeof renderReportTable === 'function') renderReportTable();
 
     if (!silent) {
       alert(`✅ 已成功從雲端三庫同步最新資料！\n• 教師編制名冊：${Object.keys(window.TEACHER_ROSTER || {}).length} 位\n• 互調課紀錄：${(data.swaps || []).length} 筆\n• 公私費排代：${(data.tasks || []).length} 筆`);
@@ -271,6 +296,7 @@ async function pullTransactionsOnly() {
       if (typeof renderTasksTable === 'function') renderTasksTable();
       if (typeof renderMatrixView === 'function') renderMatrixView();
       if (typeof renderMatrixWeeklyAuditTable === 'function') renderMatrixWeeklyAuditTable();
+      if (typeof renderReportTable === 'function') renderReportTable();
       return true;
     }
   } catch (err) {
@@ -324,7 +350,9 @@ async function verifyAdminLoginCloud(password) {
     password: password
   });
   if (res.offline) {
-    return { success: String(password).trim() === 'feisha115', offline: true };
+    const allowed = window.FEISHA_SYSTEM_CONFIG?.offlineAdminFallbackPasswords
+      || [window.FEISHA_SYSTEM_CONFIG?.adminPassword || 'fatman', 'feisha115'];
+    return { success: allowed.includes(String(password).trim()), offline: true };
   }
   return res;
 }
@@ -364,7 +392,7 @@ async function handleTeacherLogin(e) {
     title: window.TEACHER_ROSTER?.[teacherName]?.title || '教師'
   };
   try {
-    sessionStorage.setItem('feisha_auth_user', JSON.stringify(window.currentUser));
+    sessionStorage.setItem(CLOUD_SESSION_KEY, JSON.stringify(window.currentUser));
   } catch (err) {}
 
   const modal = document.getElementById('loginModal');
@@ -409,7 +437,7 @@ async function handleAdminLogin(e) {
     title: '教務組長'
   };
   try {
-    sessionStorage.setItem('feisha_auth_user', JSON.stringify(window.currentUser));
+    sessionStorage.setItem(CLOUD_SESSION_KEY, JSON.stringify(window.currentUser));
   } catch (err) {}
 
   // 2. 關閉登入視窗並清空密碼框
@@ -422,6 +450,7 @@ async function handleAdminLogin(e) {
   if (typeof initScheduleTargetSelect === 'function') initScheduleTargetSelect();
   if (typeof renderScheduleGrid === 'function') renderScheduleGrid();
   if (typeof renderTasksTable === 'function') renderTasksTable();
+  if (typeof renderRosterTable === 'function') renderRosterTable();
   if (typeof initMatrixModule === 'function') initMatrixModule();
 
   alert('👑 已解鎖課務組長最高管理權限！左側功能選單已全部開啟。');
@@ -485,27 +514,176 @@ async function resetTeacherPinCloud(teacherName) {
 }
 
 // ==========================================
-// 5. 調代課交易寫入、刪除與月結封存
+// 5. 調代課交易寫入、刪除、Google 日曆連動與月結封存
 // ==========================================
+function buildCalendarSyncMeta() {
+  if (typeof getCalendarConfig !== 'function') return null;
+  const cfg = getCalendarConfig();
+  return {
+    calendarId: cfg.calendarId,
+    reminderMode: cfg.reminderMode || 'fixed_0800',
+    reminderMinutes: cfg.reminderMode || 'fixed_0800',
+    enableAutoSync: cfg.enableAutoSync,
+    syncSwaps: cfg.syncSwaps,
+    inviteGuests: cfg.inviteGuests
+  };
+}
+
+function applyCalendarResultsLocally(calendarResults) {
+  if (!Array.isArray(calendarResults) || calendarResults.length === 0) return;
+  let tasksChanged = false;
+  let swapsChanged = false;
+
+  calendarResults.forEach(item => {
+    if (!item || !item.recordId) return;
+    if (item.recordType === 'task') {
+      const target = (window.appData?.tasks || []).find(t => t.id === item.recordId);
+      if (target && item.status) {
+        target.calendarStatus = item.status;
+        tasksChanged = true;
+      }
+    } else if (item.recordType === 'swap') {
+      const swapId = item.swapId || String(item.recordId).replace(/_[12]$/, '');
+      const target = (window.appData?.swaps || []).find(s => s.id === swapId);
+      if (target && item.status) {
+        target.calendarStatus = item.status;
+        swapsChanged = true;
+      }
+    }
+  });
+
+  try {
+    if (tasksChanged) localStorage.setItem('feisha_tasks_115_1', JSON.stringify(window.appData.tasks));
+    if (swapsChanged) localStorage.setItem('feisha_swaps_115_1', JSON.stringify(window.appData.swaps));
+  } catch (e) {}
+
+  if (tasksChanged) {
+    if (typeof renderTasksTable === 'function') renderTasksTable();
+    if (typeof renderSubstitutesTable === 'function') renderSubstitutesTable();
+    if (typeof renderMatrixWeeklyAuditTable === 'function') renderMatrixWeeklyAuditTable();
+  }
+  if (swapsChanged) {
+    if (typeof renderSwapsTable === 'function') renderSwapsTable();
+  }
+}
+
 async function addSwapToCloud(swapData) {
-  return await postToCloud({ action: 'addSwap', swapData: swapData });
+  const calMeta = buildCalendarSyncMeta();
+  let calendarEvents = [];
+  if (calMeta && calMeta.enableAutoSync && calMeta.syncSwaps && typeof buildCalendarEventPayloadsForSwap === 'function') {
+    calendarEvents = buildCalendarEventPayloadsForSwap(swapData).filter(ev => ev.isFutureOrToday);
+  }
+  const res = await postToCloud({
+    action: 'addSwap',
+    swapData: swapData,
+    calendarConfig: calMeta,
+    calendarEvents: calendarEvents
+  });
+  if (res && Array.isArray(res.calendarResults)) {
+    applyCalendarResultsLocally(res.calendarResults);
+  }
+  return res;
 }
 
 async function cancelSwapInCloud(swapId, operatorRole, operatorName) {
+  const calMeta = buildCalendarSyncMeta();
+  const targetSwap = (window.appData?.swaps || []).find(s => s.id === swapId);
   return await postToCloud({
     action: 'cancelSwap',
     swapId: swapId,
     operatorRole: operatorRole,
-    operatorName: operatorName
+    operatorName: operatorName,
+    calendarConfig: calMeta,
+    calendarStatus: targetSwap?.calendarStatus || ''
   });
 }
 
 async function syncTasksBatchToCloud(tasksArray) {
-  return await postToCloud({ action: 'batchSyncTasks', tasks: tasksArray });
+  const calMeta = buildCalendarSyncMeta();
+  let calendarEvents = [];
+  if (calMeta && calMeta.enableAutoSync && typeof buildCalendarEventPayloadForTask === 'function') {
+    calendarEvents = (tasksArray || [])
+      .map(t => buildCalendarEventPayloadForTask(t))
+      .filter(ev => ev && ev.isFutureOrToday);
+  }
+  const res = await postToCloud({
+    action: 'batchSyncTasks',
+    tasks: tasksArray,
+    calendarConfig: calMeta,
+    calendarEvents: calendarEvents
+  });
+  if (res && Array.isArray(res.calendarResults)) {
+    applyCalendarResultsLocally(res.calendarResults);
+  }
+  return res;
 }
 
 async function deleteTaskFromCloud(taskId) {
-  return await postToCloud({ action: 'deleteTask', taskId: taskId });
+  const calMeta = buildCalendarSyncMeta();
+  const targetTask = (window.appData?.tasks || []).find(t => t.id === taskId);
+  return await postToCloud({
+    action: 'deleteTask',
+    taskId: taskId,
+    calendarConfig: calMeta,
+    calendarStatus: targetTask?.calendarStatus || ''
+  });
+}
+
+// 一鍵將「今日及未來」所有尚未同步至 Google 日曆的排代與互調課送往 GAS 補同步
+async function batchSyncCalendarToCloud() {
+  const calMeta = buildCalendarSyncMeta();
+  if (!calMeta || !calMeta.calendarId) {
+    alert('⚠️ 尚未設定學校共用 Google 日曆 ID！');
+    return { success: false, error: '未設定日曆 ID' };
+  }
+
+  const allTasks = window.appData?.tasks || [];
+  const allSwaps = window.appData?.swaps || [];
+
+  const pendingTaskEvents = allTasks
+    .filter(t => !String(t.calendarStatus || '').startsWith('已同步'))
+    .map(t => buildCalendarEventPayloadForTask(t))
+    .filter(ev => ev && ev.isFutureOrToday);
+
+  let pendingSwapEvents = [];
+  if (calMeta.syncSwaps) {
+    allSwaps
+      .filter(s => s.status !== '已作廢' && !String(s.calendarStatus || '').startsWith('已同步'))
+      .forEach(s => {
+        const evs = buildCalendarEventPayloadsForSwap(s).filter(ev => ev.isFutureOrToday);
+        pendingSwapEvents = pendingSwapEvents.concat(evs);
+      });
+  }
+
+  const allEvents = pendingTaskEvents.concat(pendingSwapEvents);
+  if (allEvents.length === 0) {
+    alert('✨ 目前所有「今日及未來」的排代與互調課都已同步完成，無需補同步！');
+    return { success: true, syncedCount: 0 };
+  }
+
+  const res = await postToCloud({
+    action: 'syncCalendarEvents',
+    calendarConfig: calMeta,
+    calendarEvents: allEvents
+  });
+
+  if (res && res.success) {
+    if (Array.isArray(res.calendarResults)) {
+      applyCalendarResultsLocally(res.calendarResults);
+    }
+    alert(`✅ Google 日曆補同步完成！\n• 本次送出行程：${allEvents.length} 筆（排代 ${pendingTaskEvents.length} ＋ 調課 ${pendingSwapEvents.length}）\n• 成功寫入：${res.syncedCount ?? allEvents.length} 筆`);
+  } else {
+    alert(`⚠️ Google 日曆補同步尚未生效！\n原因：${res?.error || 'GAS 後端尚未加入 calendarSync.gs 或處於離線模式'}\n\n提示：請依說明將 gas/calendarSync.gs 加入 Google Apps Script 並重新部署「新版本」。`);
+  }
+  return res;
+}
+
+async function saveTeacherEmailCloud(teacherName, email) {
+  return await postToCloud({
+    action: 'saveTeacherEmail',
+    teacherName: teacherName,
+    email: String(email || '').trim()
+  });
 }
 
 async function archiveMonthlyReportToCloud(reportType, dateRange, summaryData, lockedBy) {
@@ -524,7 +702,7 @@ async function archiveMonthlyReportToCloud(reportType, dateRange, summaryData, l
 // ==========================================
 window.addEventListener('load', function() {
   try {
-    const saved = sessionStorage.getItem('feisha_auth_user');
+    const saved = sessionStorage.getItem(CLOUD_SESSION_KEY) || sessionStorage.getItem(CLOUD_LEGACY_SESSION_KEY);
     if (saved) {
       window.currentUser = JSON.parse(saved);
       forceSyncAuthUI();
@@ -557,4 +735,6 @@ window.addSwapToCloud = addSwapToCloud;
 window.cancelSwapInCloud = cancelSwapInCloud;
 window.syncTasksBatchToCloud = syncTasksBatchToCloud;
 window.deleteTaskFromCloud = deleteTaskFromCloud;
+window.batchSyncCalendarToCloud = batchSyncCalendarToCloud;
+window.saveTeacherEmailCloud = saveTeacherEmailCloud;
 window.archiveMonthlyReportToCloud = archiveMonthlyReportToCloud;
