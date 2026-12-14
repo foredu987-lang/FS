@@ -16,7 +16,7 @@ window.FEISHA_SYSTEM_CONFIG = {
   adminPassword: 'fatman',
   offlineAdminFallbackPasswords: ['fatman', 'feisha115'],
   defaultPin: '1234',
-  apiUrl: 'https://script.google.com/macros/s/AKfycbyLsl1MGZfT6JmUwZ1enB04Fm2BLGhPuV0ZMDeCD_GUdaTTdf75neO30SeIBatEbs6N/exec',
+  apiUrl: 'https://script.google.com/macros/s/AKfycbwERS1rRjHZlhvyPd5KOuRL81Tb5NTnmYK-Qf_FAEwornuI1INMfBqqS3L2XYp_0F-r/exec',
   calendarId: 'c_9f7d9e917c79ee2de6f54ed275f97d9bfdb493ba457a0135b69438213e217ba6@group.calendar.google.com',
   reminderMinutes: 15
 };

@@ -14,7 +14,7 @@ window.FEISHA_SYSTEM_CONFIG = window.FEISHA_SYSTEM_CONFIG || {
   totalWeeks: 21
 };
 if (!window.FEISHA_SYSTEM_CONFIG.apiUrl) {
-  window.FEISHA_SYSTEM_CONFIG.apiUrl = 'https://script.google.com/macros/s/AKfycbyLsl1MGZfT6JmUwZ1enB04Fm2BLGhPuV0ZMDeCD_GUdaTTdf75neO30SeIBatEbs6N/exec';
+  window.FEISHA_SYSTEM_CONFIG.apiUrl = 'https://script.google.com/macros/s/AKfycbwERS1rRjHZlhvyPd5KOuRL81Tb5NTnmYK-Qf_FAEwornuI1INMfBqqS3L2XYp_0F-r/exec';
 }
 const CLOUD_SESSION_KEY = window.FEISHA_SESSION_KEY || 'feisha_auth_user';
 const CLOUD_LEGACY_SESSION_KEY = window.FEISHA_LEGACY_SESSION_KEY || 'feisha_current_session_115_1';
