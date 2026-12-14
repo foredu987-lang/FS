@@ -369,13 +369,23 @@ function renderScheduleGrid() {
           }
         }
 
+        // 課表公開隱私保護：僅「公假／一般專案(公假)」標註「公代」，其餘（身心調適假、病假、特殊專案、其它）一律中性顯示「代」且統一綠色，絕不洩露假別與事由
         const buildLeaveBadgeCfg = (taskObj) => {
-          const cfg = typeof getLeaveTypeConfig === 'function'
-            ? getLeaveTypeConfig(taskObj.feeType, taskObj.reason)
-            : { shortLabel: '代', scheduleWrapClass: 'border-emerald-300 bg-emerald-50', scheduleLeftClass: 'bg-emerald-100/80 border-r border-emerald-200 text-emerald-950', scheduleTagClass: 'bg-emerald-200 text-emerald-900', scheduleRightTextClass: 'text-emerald-900', label: taskObj.feeType || '公假' };
-          const rNum = Number(taskObj.hourlyRate) || 0;
-          const sTag = (rNum === 0 && Number(taskObj.homeroomFee || 0) === 0 && Number(taskObj.period) !== 8) ? `${cfg.shortLabel}自` : `${cfg.shortLabel}代`;
-          return { cfg, rNum, sTag };
+          const normalized = typeof normalizeLeaveType === 'function'
+            ? normalizeLeaveType(taskObj.feeType, taskObj.reason)
+            : String(taskObj.feeType || '');
+          const isPublicOfficial = (normalized === '公假' || normalized === '一般專案(公假)');
+          const neutralStyle = {
+            scheduleWrapClass: 'border-emerald-300 bg-emerald-50',
+            scheduleLeftClass: 'bg-emerald-100/80 border-r border-emerald-200 text-emerald-950',
+            scheduleTagClass: 'bg-emerald-200 text-emerald-900',
+            scheduleRightTextClass: 'text-emerald-900'
+          };
+          const sTag = isPublicOfficial ? '公代' : '代';
+          const safeTitle = isPublicOfficial
+            ? `【公假代課】${taskObj.subTeacher} 代 ${taskObj.origTeacher || ''}`
+            : `【課務代課】${taskObj.subTeacher} 代 ${taskObj.origTeacher || ''}`;
+          return { cfg: neutralStyle, sTag, safeTitle };
         };
 
         if (baseClass && specialClass) {
@@ -390,9 +400,9 @@ function renderScheduleGrid() {
               </div>
             </div>`;
           if (classTask) {
-            const { cfg, rNum, sTag } = buildLeaveBadgeCfg(classTask);
+            const { cfg, sTag, safeTitle } = buildLeaveBadgeCfg(classTask);
             leftCardHtml = `
-              <div class="rounded-md border ${cfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="【${cfg.label}】${classTask.subTeacher} 代 ${classTask.origTeacher || ''}（$${rNum}）${classTask.reason ? '｜' + classTask.reason : ''}">
+              <div class="rounded-md border ${cfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="${safeTitle}">
                 <div class="w-1/2 ${cfg.scheduleLeftClass} flex items-center justify-center px-1 truncate">
                   <span class="text-[11px] font-black truncate">${cleanCourseName(classTask.subject) || baseClass.subject}</span>
                   <span class="text-[8px] px-0.5 ml-0.5 rounded ${cfg.scheduleTagClass} font-extrabold flex-shrink-0">${sTag}</span>
@@ -425,9 +435,9 @@ function renderScheduleGrid() {
               </div>
             </div>`;
           if (specialClassTask) {
-            const { cfg, rNum, sTag } = buildLeaveBadgeCfg(specialClassTask);
+            const { cfg, sTag, safeTitle } = buildLeaveBadgeCfg(specialClassTask);
             rightCardHtml = `
-              <div class="rounded-md border-2 ${cfg.scheduleWrapClass} flex overflow-hidden relative shadow-2xs" title="【特教抽離・${cfg.label}】${specialClassTask.subTeacher} 代 ${specialClassTask.origTeacher || specialClass.teacher}（$${rNum}）${specialClassTask.reason ? '｜' + specialClassTask.reason : ''}">
+              <div class="rounded-md border-2 ${cfg.scheduleWrapClass} flex overflow-hidden relative shadow-2xs" title="特教抽離・${safeTitle}">
                 <span class="absolute top-0 right-1 text-[10px] font-black text-rose-600 leading-none">抽</span>
                 <div class="w-1/2 ${cfg.scheduleLeftClass} flex items-center justify-center px-1 truncate">
                   <span class="text-[11px] font-black truncate">${cleanCourseName(specialClassTask.subject) || specialClass.subject}</span>
@@ -441,9 +451,9 @@ function renderScheduleGrid() {
 
           tb += `<div class="grid grid-cols-2 gap-1 h-full w-full">${leftCardHtml}${rightCardHtml}</div>`;
         } else if (classTask) {
-          const { cfg, rNum, sTag } = buildLeaveBadgeCfg(classTask);
+          const { cfg, sTag, safeTitle } = buildLeaveBadgeCfg(classTask);
           tb += `
-            <div class="h-full w-full rounded-lg border ${cfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="【${cfg.label}】${classTask.subTeacher} 代 ${classTask.origTeacher || ''}（$${rNum}）${classTask.reason ? '｜' + classTask.reason : ''}">
+            <div class="h-full w-full rounded-lg border ${cfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="${safeTitle}">
               <div class="w-1/2 ${cfg.scheduleLeftClass} flex items-center justify-center px-1.5 truncate">
                 <span class="text-xs sm:text-sm font-black truncate">${cleanCourseName(classTask.subject) || baseClass?.subject || '代課'}</span>
                 <span class="text-[9px] px-1 ml-1 rounded ${cfg.scheduleTagClass} font-extrabold flex-shrink-0">${sTag}</span>
@@ -536,20 +546,23 @@ function renderScheduleGrid() {
         }
 
         if (subbingTask) {
-          // 代他人之課
-          const ltCfg = typeof getLeaveTypeConfig === 'function'
-            ? getLeaveTypeConfig(subbingTask.feeType, subbingTask.reason)
-            : { shortLabel: '代', scheduleWrapClass: 'border-emerald-500 bg-emerald-100/90', scheduleLeftClass: 'bg-emerald-200/70 border-r border-emerald-300 text-emerald-950', scheduleTagClass: 'bg-emerald-300 text-emerald-950', scheduleRightTextClass: 'text-emerald-900', label: subbingTask.feeType || '公假' };
-          const rateNum = Number(subbingTask.hourlyRate) || 0;
-          const shortTag = (rateNum === 0 && Number(subbingTask.homeroomFee || 0) === 0 && Number(subbingTask.period) !== 8) ? `${ltCfg.shortLabel}自` : `${ltCfg.shortLabel}代`;
+          // 代他人之課（隱私保護：僅公假顯示「公代」，身心／病假／其它一律中性顯示「代」且統一綠色，不揭露假別與事由）
+          const normType = typeof normalizeLeaveType === 'function'
+            ? normalizeLeaveType(subbingTask.feeType, subbingTask.reason)
+            : String(subbingTask.feeType || '');
+          const isPublicOfficial = (normType === '公假' || normType === '一般專案(公假)');
+          const shortTag = isPublicOfficial ? '公代' : '代';
+          const safeTip = isPublicOfficial
+            ? `【公假代課】代 ${subbingTask.origTeacher || ''}`
+            : `【課務代課】代 ${subbingTask.origTeacher || ''}`;
           tb += `
-            <div class="h-full w-full rounded-lg border-2 ${ltCfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="【${ltCfg.label}】代 ${subbingTask.origTeacher || ''}（$${rateNum}）${subbingTask.reason ? '｜' + subbingTask.reason : ''}">
-              <div class="w-1/2 ${ltCfg.scheduleLeftClass} flex items-center justify-center px-1.5 truncate">
+            <div class="h-full w-full rounded-lg border-2 border-emerald-500 bg-emerald-100/90 flex overflow-hidden shadow-2xs" title="${safeTip}">
+              <div class="w-1/2 bg-emerald-200/70 border-r border-emerald-300 text-emerald-950 flex items-center justify-center px-1.5 truncate">
                 <span class="text-xs sm:text-sm font-black truncate">${cleanCourseName(subbingTask.subject) || '代課'}</span>
-                <span class="text-[9px] px-1 ml-1 rounded ${ltCfg.scheduleTagClass} font-black flex-shrink-0">${shortTag}</span>
+                <span class="text-[9px] px-1 ml-1 rounded bg-emerald-300 text-emerald-950 font-black flex-shrink-0">${shortTag}</span>
               </div>
               <div class="w-1/2 bg-white flex items-center justify-center px-1.5">
-                <span class="text-xs sm:text-sm font-bold ${ltCfg.scheduleRightTextClass} truncate">${extractClassId(subbingTask.classPeriod)} (代:${subbingTask.origTeacher})</span>
+                <span class="text-xs sm:text-sm font-bold text-emerald-900 truncate">${extractClassId(subbingTask.classPeriod)} (代:${subbingTask.origTeacher})</span>
               </div>
             </div>
           `;

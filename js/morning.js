@@ -156,10 +156,14 @@ function generateMorningDigestText() {
         const leaveLabel = typeof normalizeLeaveType === 'function'
           ? normalizeLeaveType(task.feeType, task.reason)
           : (task.feeType || '公假');
+        // 隱私保護：僅公假／一般專案(公假)顯示公假與事由；身心調適假、病假、其它等一律不揭露假別與原因
+        const isPublicOfficial = (leaveLabel === '公假' || leaveLabel === '一般專案(公假)');
+        const titleSuffix = isPublicOfficial ? '（公假）' : '';
+        const reasonSuffix = (isPublicOfficial && task.reason) ? ` (${task.reason})` : '';
 
-        reportText += `${idx + 1}. [${periodDisplay}] ${task.subTeacher} 老師（${leaveLabel}）\n`;
+        reportText += `${idx + 1}. [${periodDisplay}] ${task.subTeacher} 老師${titleSuffix}\n`;
         reportText += `   • 授課科目：${subjectDisplay}\n`;
-        reportText += `   • 原任教師：${task.origTeacher || '無'} 老師 (${task.reason || '無'})\n`;
+        reportText += `   • 原任教師：${task.origTeacher || '無'} 老師${reasonSuffix}\n`;
 
         if (isHomeroom) {
           reportText += `   • ⚠️ 代理導師：包含全日班級整潔、秩序與出缺席代理責任\n`;

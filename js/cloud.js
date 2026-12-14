@@ -673,7 +673,7 @@ async function batchSyncCalendarToCloud() {
     }
     alert(`✅ Google 日曆補同步完成！\n• 本次送出行程：${allEvents.length} 筆（排代 ${pendingTaskEvents.length} ＋ 調課 ${pendingSwapEvents.length}）\n• 成功寫入：${res.syncedCount ?? allEvents.length} 筆`);
   } else {
-    alert(`⚠️ Google 日曆補同步尚未生效！\n原因：${res?.error || 'GAS 後端尚未加入 calendarSync.gs 或處於離線模式'}\n\n提示：請依說明將 gas/calendarSync.gs 加入 Google Apps Script 並重新部署「新版本」。`);
+    alert(`⚠️ Google 日曆補同步尚未生效！\n原因：${res?.error || '雲端 Apps Script 尚未更新為最新部署版本或處於離線模式'}\n\n排查步驟：\n1. 將專案資料夾內的 gas/Code.gs 全選貼回 Apps Script「程式碼.gs」並按 Ctrl+S 儲存\n2. 點右上角「部署 → 管理部署作業 → 編輯 → 版本改選『新版本』→ 部署」（只按儲存不會更新線上版本！）`);
   }
   return res;
 }

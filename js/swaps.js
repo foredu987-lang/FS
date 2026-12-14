@@ -1623,12 +1623,20 @@ function renderSubstitutesTable() {
 
   let html = '';
   selfTasks.forEach((t, idx) => {
-    const canCancel = (isAdmin || (currentUser.role === 'teacher' && t.origTeacher === teacherName));
+    const isOwner = (currentUser.role === 'teacher' && t.origTeacher === teacherName);
+    const canCancel = (isAdmin || isOwner);
     const ltCfg = typeof getLeaveTypeConfig === 'function'
       ? getLeaveTypeConfig(t.feeType, t.reason)
       : { label: t.feeType || '公假', badgeClass: 'bg-emerald-100 text-emerald-900 border border-emerald-300' };
+    const isPublicOfficial = (ltCfg.label === '公假' || ltCfg.label === '一般專案(公假)');
+    // 隱私保護：非組長且非本人檢視「非公假」（如身心調適假、病假、其它）時，不顯示敏感假別與事由
+    const showSensitiveDetail = isAdmin || isOwner || isPublicOfficial;
     const rateNum = Number(t.hourlyRate) || 0;
     const rateLabel = rateNum > 0 ? `$${rateNum}` : '自理$0';
+    const badgeCls = showSensitiveDetail ? ltCfg.badgeClass : 'bg-emerald-50 text-emerald-800 border border-emerald-200';
+    const badgeText = showSensitiveDetail ? `${ltCfg.label} (${rateLabel})` : '請假代課';
+    const docText = showSensitiveDetail ? (t.docNo || '無') : '—';
+    const reasonText = showSensitiveDetail ? (t.reason || '無') : '（不公開）';
 
     html += `
       <tr class="hover:bg-slate-50 border-b border-slate-100 transition text-xs">
@@ -1647,15 +1655,15 @@ function renderSubstitutesTable() {
           ${t.subTeacher}
         </td>
         <td class="py-2.5 px-3 whitespace-nowrap">
-          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${ltCfg.badgeClass}" title="${t.feeType || ''}">
-            ${ltCfg.label} (${rateLabel})
+          <span class="px-2 py-0.5 rounded text-[11px] font-bold ${badgeCls}">
+            ${badgeText}
           </span>
         </td>
         <td class="py-2.5 px-3 font-mono text-[11px] text-slate-600">
-          ${t.docNo || '無'}
+          ${docText}
         </td>
-        <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${t.reason || ''}">
-          ${t.reason || '無'}
+        <td class="py-2.5 px-3 text-slate-500 max-w-[150px] truncate" title="${showSensitiveDetail ? (t.reason || '') : ''}">
+          ${reasonText}
         </td>
         <td class="py-2.5 px-3 text-center whitespace-nowrap">
           <div class="inline-flex items-center gap-1">
