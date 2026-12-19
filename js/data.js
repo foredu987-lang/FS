@@ -14,6 +14,7 @@ window.FEISHA_SYSTEM_CONFIG = {
   startDate: '2026-08-31T00:00:00',
   totalWeeks: 21,
   adminPassword: 'fatman',
+  siteAccessPassword: '@094504@',
   offlineAdminFallbackPasswords: ['fatman', 'feisha115'],
   defaultPin: '1234',
   apiUrl: 'https://script.google.com/macros/s/AKfycbwERS1rRjHZlhvyPd5KOuRL81Tb5NTnmYK-Qf_FAEwornuI1INMfBqqS3L2XYp_0F-r/exec',
@@ -626,14 +627,14 @@ window.FEISHA_HOMEROOM_MAP = {
 // 4. 全校作息時間表 (第 0 節早自習至第 8 節課輔)
 window.FEISHA_PERIODS = [
   { period: 0, name: '早自習', startTime: '07:30', endTime: '08:15', isZero: true },
-  { period: 1, name: '第一節', startTime: '08:20', endTime: '09:05' },
-  { period: 2, name: '第二節', startTime: '09:15', endTime: '10:00' },
-  { period: 3, name: '第三節', startTime: '10:10', endTime: '10:55' },
-  { period: 4, name: '第四節', startTime: '11:05', endTime: '11:50' },
-  { period: 5, name: '第五節', startTime: '13:10', endTime: '13:55' },
-  { period: 6, name: '第六節', startTime: '14:05', endTime: '14:50' },
-  { period: 7, name: '第七節', startTime: '15:00', endTime: '15:45' },
-  { period: 8, name: '第八節', startTime: '16:00', endTime: '16:45', isEighth: true }
+  { period: 1, name: '第一節', startTime: '08:30', endTime: '09:15' },
+  { period: 2, name: '第二節', startTime: '09:25', endTime: '10:10' },
+  { period: 3, name: '第三節', startTime: '10:20', endTime: '11:05' },
+  { period: 4, name: '第四節', startTime: '11:15', endTime: '12:00' },
+  { period: 5, name: '第五節', startTime: '13:15', endTime: '14:00' },
+  { period: 6, name: '第六節', startTime: '14:10', endTime: '14:55' },
+  { period: 7, name: '第七節', startTime: '15:05', endTime: '15:50' },
+  { period: 8, name: '第八節', startTime: '16:10', endTime: '16:55', isEighth: true }
 ];
 
 // 5. 全校 13 位編制教師名冊 (嚴格如實對齊試算表：蔡麗昭 主任為教導主任)

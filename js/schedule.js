@@ -13,6 +13,12 @@
 
 window.currentWeek = 1;
 window.scheduleViewMode = 'class';
+window.mobileScheduleLayout = 'day'; // 'day' (單日卡片) | 'week' (全週橫捲)
+window.mobileSelectedDay = (() => {
+  const d = new Date().getDay();
+  return (d >= 1 && d <= 5) ? d : 1;
+})();
+window._lastScheduleMobileData = null;
 
 // 輔助函式：徹底清洗字串，去除 (代...)、(調...)、(協同...)、空堂等暫時綴詞
 function cleanCourseName(str) {
@@ -200,8 +206,8 @@ function renderScheduleGrid() {
     }
   }
 
-  // 1. 表頭渲染：週一、三、五 (單數日藍底) vs 週二、四 (雙數日灰底)，每日嚴格等寬
-  let th = `<tr><th class="py-2.5 px-1 text-xs font-bold text-slate-500 border-r border-slate-200 w-20 sm:w-24 bg-slate-50">節次</th>`;
+  // 1. 表頭渲染：週一、三、五 (單數日藍底) vs 週二、四 (雙數日灰底)，左側節次欄支援橫捲固定
+  let th = `<tr><th class="sticky left-0 z-20 py-2.5 px-1 text-xs font-bold text-slate-600 border-r border-slate-200 w-20 sm:w-24 bg-slate-50 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]">節次</th>`;
   wNames.forEach((name, idx) => {
     const d = weekDates[idx];
     const isOddDay = (idx === 0 || idx === 2 || idx === 4);
@@ -236,7 +242,10 @@ function renderScheduleGrid() {
     overloadCard.classList.add('hidden');
   }
 
-  // 3. 課表格網主體
+  // 3. 課表格網主體（同步蒐集每日卡片供手機單日視圖使用）
+  const cellsByDay = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+  const dayHasChange = { 1: false, 2: false, 3: false, 4: false, 5: false };
+
   let tb = '';
   periodsConfig.forEach(per => {
     const pNum = per.period;
@@ -245,7 +254,7 @@ function renderScheduleGrid() {
 
     tb += `
       <tr class="${is0 ? 'bg-amber-50/20' : (is8 ? 'bg-purple-50/20' : 'hover:bg-slate-50/40')}">
-        <td class="py-2 px-1 border-r border-slate-200 bg-slate-50/90 text-center align-middle w-20 sm:w-24">
+        <td class="sticky left-0 z-10 py-2 px-1 border-r border-slate-200 bg-slate-50 text-center align-middle w-20 sm:w-24 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]">
           <div class="text-xs sm:text-sm font-black ${is0 ? 'text-amber-800' : (is8 ? 'text-purple-900' : 'text-slate-800')}">${per.name}</div>
           <div class="text-[10px] text-slate-500 font-mono leading-tight mt-0.5">${per.startTime}</div>
           <div class="text-[10px] text-slate-500 font-mono leading-tight">${per.endTime}</div>
@@ -261,7 +270,8 @@ function renderScheduleGrid() {
       const isOddDay = (dayIdx === 1 || dayIdx === 3 || dayIdx === 5);
       const colBg = isOddDay ? 'bg-white' : 'bg-slate-50/60';
 
-      tb += `<td class="p-1 border-r border-slate-200 ${colBg} min-h-[58px] h-16 align-middle text-left relative overflow-hidden">`;
+      let cellHtml = '';
+      let cellHasChange = false;
 
       // A. 第 0 節早自習 (左邊紅字「早 自 習」、右邊黑字「班級」)
       if (is0) {
@@ -270,7 +280,8 @@ function renderScheduleGrid() {
           const homeroomTask = allTasks.find(t => String(t.date).trim() === rocDateStr && extractClassId(t.classPeriod) === target && (Number(t.homeroomFee) > 0 || String(t.classPeriod).includes('代導')));
 
           if (homeroomTask) {
-            tb += `
+            cellHasChange = true;
+            cellHtml = `
               <div class="h-full w-full rounded-lg border-2 border-amber-400 bg-amber-50 flex overflow-hidden shadow-2xs">
                 <div class="w-1/2 bg-amber-100/80 border-r border-amber-200 flex items-center justify-center px-1">
                   <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
@@ -282,7 +293,7 @@ function renderScheduleGrid() {
               </div>
             `;
           } else {
-            tb += `
+            cellHtml = `
               <div class="h-full w-full rounded-lg border border-dashed border-amber-300 bg-amber-50/40 flex overflow-hidden shadow-2xs">
                 <div class="w-1/2 bg-amber-50/80 border-r border-amber-200 flex items-center justify-center px-1">
                   <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
@@ -300,7 +311,8 @@ function renderScheduleGrid() {
           const isHomeroomClass = Object.keys(homeroomMap).find(c => homeroomMap[c] === target);
 
           if (isSubHomeroom) {
-            tb += `
+            cellHasChange = true;
+            cellHtml = `
               <div class="h-full w-full rounded-lg border-2 border-amber-400 bg-amber-100 flex overflow-hidden shadow-2xs">
                 <div class="w-1/2 bg-amber-200/70 border-r border-amber-300 flex items-center justify-center px-1">
                   <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
@@ -312,14 +324,15 @@ function renderScheduleGrid() {
               </div>
             `;
           } else if (isOrigHomeroom) {
-            tb += `
+            cellHasChange = true;
+            cellHtml = `
               <div class="h-full w-full rounded-lg border border-rose-300 bg-rose-50 flex items-center justify-between px-2 shadow-2xs">
                 <span class="text-xs font-bold text-rose-700 line-through">早自習 ${isHomeroomClass || ''}</span>
                 <span class="text-[10px] text-rose-700 truncate ml-1">代:${isOrigHomeroom.subTeacher}</span>
               </div>
             `;
           } else if (isHomeroomClass) {
-            tb += `
+            cellHtml = `
               <div class="h-full w-full rounded-lg border border-slate-300 bg-white flex overflow-hidden shadow-2xs">
                 <div class="w-1/2 bg-rose-50/80 border-r border-slate-200 flex items-center justify-center px-1">
                   <span class="text-xs sm:text-sm font-black text-rose-600 tracking-wider">早 自 習</span>
@@ -330,10 +343,12 @@ function renderScheduleGrid() {
               </div>
             `;
           } else {
-            tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
+            cellHtml = `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
           }
         }
-        tb += `</td>`;
+        cellsByDay[dayIdx].push({ per, html: cellHtml, hasChange: cellHasChange });
+        if (cellHasChange) dayHasChange[dayIdx] = true;
+        tb += `<td class="p-1 border-r border-slate-200 ${colBg} min-h-[58px] h-16 align-middle text-left relative overflow-hidden">${cellHtml}</td>`;
         continue;
       }
 
@@ -449,10 +464,12 @@ function renderScheduleGrid() {
               </div>`;
           }
 
-          tb += `<div class="grid grid-cols-2 gap-1 h-full w-full">${leftCardHtml}${rightCardHtml}</div>`;
+          if (classTask || swapInClass || specialClassTask) cellHasChange = true;
+          cellHtml = `<div class="grid grid-cols-2 gap-1 h-full w-full">${leftCardHtml}${rightCardHtml}</div>`;
         } else if (classTask) {
+          cellHasChange = true;
           const { cfg, sTag, safeTitle } = buildLeaveBadgeCfg(classTask);
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border ${cfg.scheduleWrapClass} flex overflow-hidden shadow-2xs" title="${safeTitle}">
               <div class="w-1/2 ${cfg.scheduleLeftClass} flex items-center justify-center px-1.5 truncate">
                 <span class="text-xs sm:text-sm font-black truncate">${cleanCourseName(classTask.subject) || baseClass?.subject || '代課'}</span>
@@ -464,8 +481,9 @@ function renderScheduleGrid() {
             </div>
           `;
         } else if (swapInClass) {
+          cellHasChange = true;
           // 班級調課呈現
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border-2 border-indigo-500 bg-indigo-50 flex overflow-hidden shadow-2xs">
               <div class="w-1/2 bg-indigo-100/80 border-r border-indigo-200 flex items-center justify-center px-1.5 truncate">
                 <span class="text-xs sm:text-sm font-black text-indigo-950 truncate">${swapInClass.course}</span>
@@ -478,7 +496,7 @@ function renderScheduleGrid() {
           `;
         } else if (baseClass) {
           // 一般單一常態課
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border border-slate-200/90 bg-white hover:border-indigo-400 hover:shadow-2xs transition flex overflow-hidden shadow-2xs">
               <div class="w-1/2 bg-indigo-50/70 border-r border-slate-200 flex items-center justify-center px-2">
                 <span class="text-xs sm:text-sm font-black text-indigo-950 tracking-wide truncate">${baseClass.subject}</span>
@@ -489,7 +507,7 @@ function renderScheduleGrid() {
             </div>
           `;
         } else {
-          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
+          cellHtml = `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
         }
       } else {
         // 教師個人視角
@@ -546,6 +564,7 @@ function renderScheduleGrid() {
         }
 
         if (subbingTask) {
+          cellHasChange = true;
           // 代他人之課（隱私保護：僅公假顯示「公代」，身心／病假／其它一律中性顯示「代」且統一綠色，不揭露假別與事由）
           const normType = typeof normalizeLeaveType === 'function'
             ? normalizeLeaveType(subbingTask.feeType, subbingTask.reason)
@@ -555,7 +574,7 @@ function renderScheduleGrid() {
           const safeTip = isPublicOfficial
             ? `【公假代課】代 ${subbingTask.origTeacher || ''}`
             : `【課務代課】代 ${subbingTask.origTeacher || ''}`;
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border-2 border-emerald-500 bg-emerald-100/90 flex overflow-hidden shadow-2xs" title="${safeTip}">
               <div class="w-1/2 bg-emerald-200/70 border-r border-emerald-300 text-emerald-950 flex items-center justify-center px-1.5 truncate">
                 <span class="text-xs sm:text-sm font-black truncate">${cleanCourseName(subbingTask.subject) || '代課'}</span>
@@ -567,24 +586,27 @@ function renderScheduleGrid() {
             </div>
           `;
         } else if (absentTask) {
+          cellHasChange = true;
           // 自己課被他人代
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 flex items-center justify-between px-2.5 shadow-2xs">
               <span class="text-xs font-bold text-amber-900 line-through truncate">${baseClass ? (baseClass.classId + ' ' + baseClass.subject) : '原排課'}</span>
               <span class="text-xs font-bold text-amber-900 truncate ml-2">由 ${absentTask.subTeacher} 代</span>
             </div>
           `;
         } else if (swapOutInfo) {
+          cellHasChange = true;
           // 調出課堂 (原課移至他處)
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border border-slate-300 bg-slate-100 flex items-center justify-between px-2.5 opacity-75 shadow-2xs">
               <span class="text-xs font-bold text-slate-500 line-through truncate">${swapOutInfo.course}</span>
               <span class="text-[11px] text-indigo-700 font-semibold truncate ml-1">移至 ${swapOutInfo.movedTo} (調:${swapOutInfo.partner})</span>
             </div>
           `;
         } else if (swapInInfo) {
+          cellHasChange = true;
           // 調入課堂 (正名為「調: 教師姓名」，徹底移除「協同」)
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border-2 border-indigo-500 bg-indigo-100 flex items-center justify-between px-2.5 shadow-2xs">
               <span class="text-xs sm:text-sm font-black text-indigo-950 truncate">${swapInInfo.course}</span>
               <span class="text-xs font-bold text-indigo-900 truncate ml-2">調入 (調:${swapInInfo.partner})</span>
@@ -593,7 +615,7 @@ function renderScheduleGrid() {
         } else if (baseClass) {
           // 常態排定課
           const isOverload = (roster[target]?.overloadPeriods || []).includes(periodKey);
-          tb += `
+          cellHtml = `
             <div class="h-full w-full rounded-lg border border-slate-200/90 bg-white hover:border-indigo-400 hover:shadow-2xs transition flex overflow-hidden shadow-2xs">
               <div class="w-1/2 bg-indigo-50/70 border-r border-slate-200 flex items-center justify-center px-2 truncate">
                 <span class="text-xs sm:text-sm font-black text-indigo-950 tracking-wide truncate">${baseClass.subject}</span>
@@ -605,16 +627,133 @@ function renderScheduleGrid() {
             </div>
           `;
         } else {
-          tb += `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
+          cellHtml = `<div class="h-full w-full flex items-center justify-center text-slate-300 text-xs">—</div>`;
         }
       }
 
-      tb += `</td>`;
+      cellsByDay[dayIdx].push({ per, html: cellHtml, hasChange: cellHasChange });
+      if (cellHasChange) dayHasChange[dayIdx] = true;
+      tb += `<td class="p-1 border-r border-slate-200 ${colBg} min-h-[58px] h-16 align-middle text-left relative overflow-hidden">${cellHtml}</td>`;
     }
     tb += `</tr>`;
   });
 
   tbody.innerHTML = tb;
+  window._lastScheduleMobileData = { weekDates, wNames, cellsByDay, dayHasChange };
+  renderMobileScheduleView();
+}
+
+// ==========================================
+// 手機版專屬：單日卡片課表 ＆ 全週橫捲切換引擎
+// ==========================================
+function setMobileScheduleLayout(mode) {
+  window.mobileScheduleLayout = (mode === 'week') ? 'week' : 'day';
+  renderMobileScheduleView();
+}
+
+function selectMobileScheduleDay(dayIdx) {
+  const n = parseInt(dayIdx, 10);
+  if (n >= 1 && n <= 5) {
+    window.mobileSelectedDay = n;
+    renderMobileScheduleView();
+  }
+}
+
+function renderMobileScheduleView() {
+  const dayBar = document.getElementById('scheduleMobileDayBar');
+  const dayCards = document.getElementById('scheduleMobileDayCards');
+  const desktopWrap = document.getElementById('scheduleDesktopWrapper');
+  const dayBtn = document.getElementById('mobileLayoutDayBtn');
+  const weekBtn = document.getElementById('mobileLayoutWeekBtn');
+  const hintEl = document.getElementById('mobileScheduleHint');
+
+  const isWeekMode = window.mobileScheduleLayout === 'week';
+
+  if (dayBtn && weekBtn) {
+    dayBtn.className = !isWeekMode
+      ? 'px-2.5 py-1 rounded-md bg-white shadow-xs text-indigo-700 font-bold transition cursor-pointer'
+      : 'px-2.5 py-1 rounded-md text-slate-500 font-semibold transition cursor-pointer';
+    weekBtn.className = isWeekMode
+      ? 'px-2.5 py-1 rounded-md bg-white shadow-xs text-indigo-700 font-bold transition cursor-pointer'
+      : 'px-2.5 py-1 rounded-md text-slate-500 font-semibold transition cursor-pointer';
+  }
+
+  if (hintEl) {
+    hintEl.textContent = isWeekMode ? '左右滑動檢視全週（左側節次固定）' : '點選星期查看當日課表';
+  }
+
+  if (desktopWrap) {
+    if (isWeekMode) {
+      desktopWrap.classList.remove('hidden');
+      desktopWrap.classList.add('block');
+    } else {
+      desktopWrap.classList.add('hidden');
+      desktopWrap.classList.remove('block');
+    }
+  }
+
+  if (dayBar) dayBar.classList.toggle('hidden', isWeekMode);
+  if (dayCards) dayCards.classList.toggle('hidden', isWeekMode);
+
+  if (isWeekMode || !window._lastScheduleMobileData) return;
+
+  const { weekDates, wNames, cellsByDay, dayHasChange } = window._lastScheduleMobileData;
+  const selDay = (window.mobileSelectedDay >= 1 && window.mobileSelectedDay <= 5) ? window.mobileSelectedDay : 1;
+
+  if (dayBar) {
+    dayBar.innerHTML = wNames.map((name, idx) => {
+      const dNum = idx + 1;
+      const dObj = weekDates[idx];
+      const active = dNum === selDay;
+      const changed = dayHasChange[dNum];
+      return `
+        <button type="button" onclick="selectMobileScheduleDay(${dNum})"
+          class="relative py-2 px-1 rounded-xl border text-center transition cursor-pointer ${
+            active
+              ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }">
+          ${changed ? `<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="本日有代課或調課異動"></span>` : ''}
+          <div class="text-xs font-black leading-tight">${name}</div>
+          <div class="text-[10px] font-mono mt-0.5 ${active ? 'text-indigo-100' : 'text-slate-400'}">${dObj ? `${dObj.month}/${dObj.date}` : ''}</div>
+        </button>
+      `;
+    }).join('');
+  }
+
+  if (dayCards) {
+    const dayItems = cellsByDay[selDay] || [];
+    let html = '';
+    dayItems.forEach(item => {
+      const p = item.per;
+      const is0 = p.period === 0;
+      const is8 = p.period === 8;
+
+      if (p.period === 5) {
+        html += `
+          <div class="flex items-center gap-2 py-1 px-2 text-[11px] font-bold text-slate-400">
+            <div class="flex-1 h-px bg-slate-200"></div>
+            <span>🍱 12:00 ～ 13:15 午休</span>
+            <div class="flex-1 h-px bg-slate-200"></div>
+          </div>
+        `;
+      }
+
+      html += `
+        <div class="bg-white rounded-xl border ${item.hasChange ? 'border-emerald-300 ring-1 ring-emerald-100' : 'border-slate-200'} p-2 flex items-stretch gap-2 shadow-2xs">
+          <div class="w-[72px] flex-shrink-0 rounded-lg ${is0 ? 'bg-amber-50 border border-amber-200/70' : (is8 ? 'bg-purple-50 border border-purple-200/70' : 'bg-slate-50 border border-slate-200/70')} px-1.5 py-1.5 flex flex-col items-center justify-center text-center">
+            <div class="text-xs font-black leading-tight ${is0 ? 'text-amber-800' : (is8 ? 'text-purple-900' : 'text-slate-800')}">${p.name}</div>
+            <div class="text-[10px] font-mono text-slate-500 leading-tight mt-0.5">${p.startTime}</div>
+            <div class="text-[10px] font-mono text-slate-400 leading-tight">${p.endTime}</div>
+          </div>
+          <div class="flex-1 min-w-0 min-h-[54px] flex items-stretch">
+            ${item.html}
+          </div>
+        </div>
+      `;
+    });
+    dayCards.innerHTML = html;
+  }
 }
 
 window.cleanCourseName = cleanCourseName;
@@ -627,3 +766,6 @@ window.goToCurrentWeek = goToCurrentWeek;
 window.setViewMode = setViewMode;
 window.renderScheduleGrid = renderScheduleGrid;
 window.initScheduleTargetSelect = initScheduleTargetSelect;
+window.setMobileScheduleLayout = setMobileScheduleLayout;
+window.selectMobileScheduleDay = selectMobileScheduleDay;
+window.renderMobileScheduleView = renderMobileScheduleView;

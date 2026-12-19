@@ -8,8 +8,314 @@ const STORAGE_KEY_TASKS = 'feisha_tasks_115_1';
 const STORAGE_KEY_SWAPS = 'feisha_swaps_115_1';
 const STORAGE_KEY_CONFIG = 'feisha_config_115_1';
 const STORAGE_KEY_CUSTOM_ROSTER = 'feisha_teacher_roster_115_1';
+const STORAGE_KEY_SLIP_LOGS = 'feisha_slip_email_logs_115_1';
 const SESSION_KEY_AUTH = window.FEISHA_SESSION_KEY || 'feisha_auth_user';
 const LEGACY_SESSION_KEY_AUTH = window.FEISHA_LEGACY_SESSION_KEY || 'feisha_current_session_115_1';
+const SESSION_KEY_SITE_GATE = 'feisha_site_gate_unlocked_115_1';
+
+// ==========================================
+// 首頁存取密碼門禁控制
+// ==========================================
+function initSiteEntryGate() {
+  const gate = document.getElementById('siteEntryGate');
+  if (!gate) return;
+  let unlocked = false;
+  try {
+    unlocked = sessionStorage.getItem(SESSION_KEY_SITE_GATE) === '1';
+  } catch (e) {}
+
+  if (unlocked) {
+    document.body.classList.remove('site-locked');
+    gate.classList.add('hidden');
+  } else {
+    document.body.classList.add('site-locked');
+    gate.classList.remove('hidden');
+    const pwdInput = document.getElementById('siteEntryPasswordInput');
+    if (pwdInput) setTimeout(() => pwdInput.focus(), 60);
+  }
+}
+
+function handleSiteEntrySubmit(event) {
+  if (event) event.preventDefault();
+  const pwdInput = document.getElementById('siteEntryPasswordInput');
+  const errEl = document.getElementById('siteEntryErrorMsg');
+  const gate = document.getElementById('siteEntryGate');
+  if (!pwdInput) return;
+
+  const expected = (window.FEISHA_SYSTEM_CONFIG && window.FEISHA_SYSTEM_CONFIG.siteAccessPassword) || '@094504@';
+  const entered = String(pwdInput.value || '').trim();
+
+  if (entered === expected) {
+    try {
+      sessionStorage.setItem(SESSION_KEY_SITE_GATE, '1');
+    } catch (e) {}
+    if (errEl) errEl.classList.add('hidden');
+    pwdInput.value = '';
+    document.body.classList.remove('site-locked');
+    if (gate) gate.classList.add('hidden');
+  } else {
+    if (errEl) errEl.classList.remove('hidden');
+    pwdInput.focus();
+    pwdInput.select();
+  }
+}
+
+function toggleSiteGatePasswordVisibility() {
+  const pwdInput = document.getElementById('siteEntryPasswordInput');
+  const btn = document.getElementById('siteEntryTogglePwdBtn');
+  if (!pwdInput) return;
+  if (pwdInput.type === 'password') {
+    pwdInput.type = 'text';
+    if (btn) btn.textContent = '🙈';
+  } else {
+    pwdInput.type = 'password';
+    if (btn) btn.textContent = '👁️';
+  }
+}
+
+window.initSiteEntryGate = initSiteEntryGate;
+window.handleSiteEntrySubmit = handleSiteEntrySubmit;
+window.toggleSiteGatePasswordVisibility = toggleSiteGatePasswordVisibility;
+
+// ==========================================
+// 密碼輸入框即時「大小寫 ＋ 輸入法（中／英／其他）」雙狀態提醒
+// 適用全站所有密碼欄（首頁門禁、教師/組長登入、修改密碼），相容桌機與手機軟鍵盤
+// ==========================================
+window._lastKnownCapsLock = null;
+window._lastKnownImeMode = 'unknown'; // 'en' | 'zh' | 'other' | 'ime_pending' | 'unknown'
+
+function initPasswordCaseIndicators() {
+  const pwdIds = [
+    'siteEntryPasswordInput',
+    'loginTeacherPin',
+    'loginAdminPassword',
+    'changeOldPin',
+    'changeNewPin',
+    'changeConfirmPin'
+  ];
+
+  const uiMap = new Map();
+
+  const classifyTextScript = (text) => {
+    const str = String(text || '');
+    if (!str) return null;
+    // 中文漢字、注音符號、中文標點、全形英數符號
+    if (/[\u4e00-\u9fff\u3400-\u4dbf\u3100-\u312f\u3000-\u303f\uff00-\uffef]/.test(str)) {
+      return 'zh';
+    }
+    // 其他非 ASCII 語言文字（日文假名、韓文、泰文、俄文等）
+    if (/[^\x00-\x7F]/.test(str)) {
+      return 'other';
+    }
+    if (/[\x20-\x7E]/.test(str)) {
+      return 'en';
+    }
+    return null;
+  };
+
+  const renderIndicator = (ui, opts) => {
+    if (!ui) return;
+    const { wrap, caseBadge, imeBadge } = ui;
+    if (opts.hide) {
+      wrap.className = 'mt-1.5 hidden';
+      return;
+    }
+
+    wrap.className = 'mt-1.5 flex flex-wrap items-center gap-1.5';
+
+    // 1. 大小寫標籤
+    if (opts.caseState === 'upper') {
+      caseBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300';
+      caseBadge.textContent = opts.caseText || '🔠 大寫（Caps Lock）';
+    } else {
+      caseBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200';
+      caseBadge.textContent = opts.caseText || '🔤 小寫';
+    }
+
+    // 2. 輸入法標籤（中文 / 英文 / 其他輸入法）
+    const ime = opts.imeState || window._lastKnownImeMode || 'unknown';
+    if (ime === 'zh') {
+      imeBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300';
+      imeBadge.textContent = '🇹🇼 中文輸入法（請切換英文）';
+    } else if (ime === 'other') {
+      imeBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-orange-100 text-orange-900 border border-orange-300';
+      imeBadge.textContent = '🌐 其他輸入法（請切換英文）';
+    } else if (ime === 'ime_pending') {
+      imeBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300';
+      imeBadge.textContent = '⚠️ 中文／其他輸入法作用中（請切英文）';
+    } else if (ime === 'en') {
+      imeBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200';
+      imeBadge.textContent = '🇺🇸 英文輸入';
+    } else {
+      imeBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200';
+      imeBadge.textContent = '⌨️ 英文／輸入法偵測中';
+    }
+  };
+
+  const detectFromKeyboardOrPointer = (e, ui) => {
+    let capsOn = window._lastKnownCapsLock === true;
+    if (e && typeof e.getModifierState === 'function') {
+      capsOn = Boolean(e.getModifierState('CapsLock'));
+      window._lastKnownCapsLock = capsOn;
+    }
+
+    let caseState = capsOn ? 'upper' : 'lower';
+    let caseText = capsOn ? '🔠 大寫（Caps Lock）' : '🔤 小寫';
+    let imeState = window._lastKnownImeMode;
+
+    if (e && (e.type === 'keydown' || e.type === 'keyup')) {
+      const shiftOn = Boolean(e.shiftKey);
+      const isImeKey = Boolean(e.isComposing) || e.key === 'Process' || e.keyCode === 229;
+
+      if (isImeKey) {
+        const navLang = String(navigator.language || '').toLowerCase();
+        imeState = navLang.startsWith('zh') ? 'zh' : 'ime_pending';
+        window._lastKnownImeMode = imeState;
+      } else if (e.key && e.key.length === 1) {
+        const script = classifyTextScript(e.key);
+        if (script) {
+          imeState = script;
+          window._lastKnownImeMode = script;
+        }
+        if (/[a-zA-Z]/.test(e.key)) {
+          const effectiveUpper = capsOn ? !shiftOn : shiftOn;
+          caseState = effectiveUpper ? 'upper' : 'lower';
+          caseText = effectiveUpper
+            ? (capsOn ? '🔠 大寫（Caps Lock）' : '🔠 大寫（Shift）')
+            : '🔤 小寫';
+        }
+      }
+    }
+
+    renderIndicator(ui, { hide: false, caseState, caseText, imeState });
+  };
+
+  // 全域監聽鍵盤與滑鼠，即時同步 CapsLock 與輸入法狀態
+  const trackGlobalEvent = (e) => {
+    if (e && typeof e.getModifierState === 'function') {
+      window._lastKnownCapsLock = Boolean(e.getModifierState('CapsLock'));
+    }
+    const active = document.activeElement;
+    if (active && uiMap.has(active)) {
+      detectFromKeyboardOrPointer(e, uiMap.get(active));
+    }
+  };
+  document.addEventListener('keydown', trackGlobalEvent, true);
+  document.addEventListener('keyup', trackGlobalEvent, true);
+  document.addEventListener('mousedown', trackGlobalEvent, true);
+
+  pwdIds.forEach(id => {
+    const input = document.getElementById(id);
+    if (!input || uiMap.has(input)) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = `${id}CaseHint`;
+    wrap.className = 'mt-1.5 hidden';
+    wrap.setAttribute('aria-live', 'polite');
+
+    const caseBadge = document.createElement('span');
+    const imeBadge = document.createElement('span');
+    wrap.appendChild(caseBadge);
+    wrap.appendChild(imeBadge);
+
+    const anchor = (input.parentElement && input.parentElement.classList.contains('relative'))
+      ? input.parentElement
+      : input;
+    anchor.insertAdjacentElement('afterend', wrap);
+
+    const ui = { wrap, caseBadge, imeBadge };
+    uiMap.set(input, ui);
+
+    input.addEventListener('focus', () => {
+      const capsOn = window._lastKnownCapsLock === true;
+      // 密碼欄預設在多數瀏覽器下會自動停用 IME（英文模式）；若先前尚未偵測到中文/其他輸入法，顯示英文輸入或偵測中
+      const imeState = window._lastKnownImeMode !== 'unknown'
+        ? window._lastKnownImeMode
+        : (input.type === 'password' ? 'en' : 'unknown');
+      renderIndicator(ui, {
+        hide: false,
+        caseState: capsOn ? 'upper' : 'lower',
+        caseText: capsOn ? '🔠 大寫（Caps Lock）' : '🔤 小寫',
+        imeState
+      });
+    });
+
+    input.addEventListener('keydown', (e) => detectFromKeyboardOrPointer(e, ui));
+    input.addEventListener('keyup', (e) => detectFromKeyboardOrPointer(e, ui));
+    input.addEventListener('mouseup', (e) => detectFromKeyboardOrPointer(e, ui));
+
+    // IME 組字事件（偵測中文輸入法／日韓及其他輸入法）
+    input.addEventListener('compositionstart', () => {
+      const navLang = String(navigator.language || '').toLowerCase();
+      window._lastKnownImeMode = navLang.startsWith('zh') ? 'zh' : 'ime_pending';
+      const capsOn = window._lastKnownCapsLock === true;
+      renderIndicator(ui, {
+        hide: false,
+        caseState: capsOn ? 'upper' : 'lower',
+        caseText: capsOn ? '🔠 大寫（Caps Lock）' : '🔤 小寫',
+        imeState: window._lastKnownImeMode
+      });
+    });
+
+    input.addEventListener('compositionupdate', (e) => {
+      const script = classifyTextScript(e.data) || (String(navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'other');
+      window._lastKnownImeMode = script;
+      const capsOn = window._lastKnownCapsLock === true;
+      renderIndicator(ui, {
+        hide: false,
+        caseState: capsOn ? 'upper' : 'lower',
+        caseText: capsOn ? '🔠 大寫（Caps Lock）' : '🔤 小寫',
+        imeState: script
+      });
+    });
+
+    input.addEventListener('compositionend', (e) => {
+      const script = classifyTextScript(e.data);
+      if (script) window._lastKnownImeMode = script;
+      const capsOn = window._lastKnownCapsLock === true;
+      renderIndicator(ui, {
+        hide: false,
+        caseState: capsOn ? 'upper' : 'lower',
+        caseText: capsOn ? '🔠 大寫（Caps Lock）' : '🔤 小寫',
+        imeState: window._lastKnownImeMode
+      });
+    });
+
+    // 手機軟鍵盤與貼上／輸入字元相容偵測
+    input.addEventListener('input', () => {
+      const val = String(input.value || '');
+      const lastChar = val.slice(-1);
+      const script = classifyTextScript(lastChar);
+      if (script) window._lastKnownImeMode = script;
+
+      let caseState = window._lastKnownCapsLock === true ? 'upper' : 'lower';
+      let caseText = caseState === 'upper' ? '🔠 大寫（Caps Lock）' : '🔤 小寫';
+      if (/[A-Z]/.test(lastChar)) {
+        caseState = 'upper';
+        caseText = '🔠 大寫字母';
+      } else if (/[a-z]/.test(lastChar)) {
+        caseState = 'lower';
+        caseText = '🔤 小寫字母';
+      }
+
+      renderIndicator(ui, {
+        hide: false,
+        caseState,
+        caseText,
+        imeState: window._lastKnownImeMode !== 'unknown' ? window._lastKnownImeMode : 'en'
+      });
+    });
+
+    input.addEventListener('blur', () => {
+      const warnActive = window._lastKnownCapsLock === true || window._lastKnownImeMode === 'zh' || window._lastKnownImeMode === 'other';
+      if (!warnActive) {
+        renderIndicator(ui, { hide: true });
+      }
+    });
+  });
+}
+
+window.initPasswordCaseIndicators = initPasswordCaseIndicators;
 
 window.currentUser = {
   role: 'guest',
@@ -19,6 +325,7 @@ window.currentUser = {
 window.appData = {
   tasks: [],
   swaps: [],
+  slipEmailLogs: [],
   config: {
     apiUrl: window.FEISHA_SYSTEM_CONFIG ? window.FEISHA_SYSTEM_CONFIG.apiUrl : '',
     calendarId: window.FEISHA_SYSTEM_CONFIG ? window.FEISHA_SYSTEM_CONFIG.calendarId : '',
@@ -28,6 +335,8 @@ window.appData = {
 };
 
 window.addEventListener('DOMContentLoaded', () => {
+  try { initSiteEntryGate(); } catch (e) { console.warn('首頁門禁初始化異常：', e); }
+  try { initPasswordCaseIndicators(); } catch (e) { console.warn('密碼大小寫提示初始化異常：', e); }
   try { loadLocalData(); } catch (e) { console.warn('本地快取讀取異常：', e); }
   try { initSidebarState(); } catch (e) { console.warn(e); }
   try { initAuthSession(); } catch (e) { console.error('身分狀態初始化異常：', e); }
@@ -58,12 +367,19 @@ function loadLocalData() {
   const savedTasks = localStorage.getItem(STORAGE_KEY_TASKS);
   const savedSwaps = localStorage.getItem(STORAGE_KEY_SWAPS);
   const savedRoster = localStorage.getItem(STORAGE_KEY_CUSTOM_ROSTER);
+  const savedSlipLogs = localStorage.getItem(STORAGE_KEY_SLIP_LOGS);
 
   if (savedTasks) {
     try { window.appData.tasks = JSON.parse(savedTasks); } catch (e) {}
   }
   if (savedSwaps) {
     try { window.appData.swaps = JSON.parse(savedSwaps); } catch (e) {}
+  }
+  if (savedSlipLogs) {
+    try {
+      const parsedLogs = JSON.parse(savedSlipLogs);
+      if (Array.isArray(parsedLogs)) window.appData.slipEmailLogs = parsedLogs;
+    } catch (e) {}
   }
   if (savedRoster) {
     try {
@@ -114,6 +430,7 @@ function applyRbacPermissions() {
   const navMod5 = document.getElementById('tab-module5');
   const navMod6 = document.getElementById('tab-module6');
   const viewModeWrapper = document.getElementById('scheduleViewModeWrapper');
+  const scheduleSendSlipBtn = document.getElementById('scheduleSendSlipBtn');
 
   if (role === 'guest') {
     if (navMod2) navMod2.classList.add('hidden');
@@ -123,6 +440,7 @@ function applyRbacPermissions() {
     if (navMod6) navMod6.classList.add('hidden');
 
     if (viewModeWrapper) viewModeWrapper.classList.add('hidden');
+    if (scheduleSendSlipBtn) scheduleSendSlipBtn.classList.add('hidden');
     window.scheduleViewMode = 'class';
     if (typeof initScheduleTargetSelect === 'function') initScheduleTargetSelect();
 
@@ -134,6 +452,7 @@ function applyRbacPermissions() {
     if (navMod5) navMod5.classList.add('hidden');
     if (navMod6) navMod6.classList.add('hidden');
     if (viewModeWrapper) viewModeWrapper.classList.remove('hidden');
+    if (scheduleSendSlipBtn) scheduleSendSlipBtn.classList.remove('hidden');
   } else if (role === 'admin') {
     if (navMod2) navMod2.classList.remove('hidden');
     if (navMod3) navMod3.classList.remove('hidden');
@@ -141,6 +460,7 @@ function applyRbacPermissions() {
     if (navMod5) navMod5.classList.remove('hidden');
     if (navMod6) navMod6.classList.remove('hidden');
     if (viewModeWrapper) viewModeWrapper.classList.remove('hidden');
+    if (scheduleSendSlipBtn) scheduleSendSlipBtn.classList.remove('hidden');
   }
 
   renderAuthHeaderUi();

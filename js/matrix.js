@@ -1045,6 +1045,7 @@ function renderMatrixWeeklyAuditTable() {
   if (weekTasks.length === 0) {
     tbody.innerHTML = '';
     if (emptyHint) emptyHint.classList.remove('hidden');
+    if (typeof renderSlipBuilder === 'function') renderSlipBuilder();
     return;
   }
 
@@ -1098,6 +1099,7 @@ function renderMatrixWeeklyAuditTable() {
   });
 
   tbody.innerHTML = html;
+  if (typeof renderSlipBuilder === 'function') renderSlipBuilder();
 }
 
 // 撤銷排代任務

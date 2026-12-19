@@ -13,14 +13,14 @@
 // 飛沙國中日常作息時間表 (第0節早自習 ~ 第8節課後輔導)
 const PERIOD_TIME_MAP = {
   0: { start: [7, 30],  end: [8, 15],  label: '早自習' },
-  1: { start: [8, 20],  end: [9, 5],   label: '第1節' },
-  2: { start: [9, 15],  end: [10, 0],  label: '第2節' },
-  3: { start: [10, 10], end: [10, 55], label: '第3節' },
-  4: { start: [11, 5],  end: [11, 50], label: '第4節' },
-  5: { start: [13, 10], end: [13, 55], label: '第5節' },
-  6: { start: [14, 5],  end: [14, 50], label: '第6節' },
-  7: { start: [15, 0],  end: [15, 45], label: '第7節' },
-  8: { start: [16, 0],  end: [16, 45], label: '第8節' }
+  1: { start: [8, 30],  end: [9, 15],  label: '第1節' },
+  2: { start: [9, 25],  end: [10, 10], label: '第2節' },
+  3: { start: [10, 20], end: [11, 5],  label: '第3節' },
+  4: { start: [11, 15], end: [12, 0],  label: '第4節' },
+  5: { start: [13, 15], end: [14, 0],  label: '第5節' },
+  6: { start: [14, 10], end: [14, 55], label: '第6節' },
+  7: { start: [15, 5],  end: [15, 50], label: '第7節' },
+  8: { start: [16, 10], end: [16, 55], label: '第8節' }
 };
 
 const DEFAULT_SHARED_CALENDAR_ID = 'c_9f7d9e917c79ee2de6f54ed275f97d9bfdb493ba457a0135b69438213e217ba6@group.calendar.google.com';
@@ -559,10 +559,12 @@ function doGet(e) {
   try {
     if (action === 'pullTransactions') {
       const transSS = getTargetSpreadsheet('TRANS_SHEET_ID');
+      const slipLogsRaw = sheetToObjects(transSS.getSheetByName('slipEmailLogs')).reverse();
       return jsonResponse({
         success: true,
         swaps: sheetToObjects(transSS.getSheetByName('swaps')),
         tasks: sheetToObjects(transSS.getSheetByName('tasks')),
+        slipEmailLogs: slipLogsRaw,
         serverTime: new Date().toISOString()
       });
     }
@@ -611,6 +613,7 @@ function doGet(e) {
       return s;
     });
     const tasks = sheetToObjects(transSS.getSheetByName('tasks'));
+    const slipEmailLogs = sheetToObjects(transSS.getSheetByName('slipEmailLogs')).reverse();
 
     return jsonResponse({
       success: true,
@@ -621,6 +624,7 @@ function doGet(e) {
       homeroomMap: homeroomMap,
       swaps: swaps,
       tasks: tasks,
+      slipEmailLogs: slipEmailLogs,
       serverTime: new Date().toISOString()
     });
 
@@ -646,7 +650,7 @@ function doPost(e) {
   const writeActions = [
     'addSwap', 'cancelSwap', 'addTask', 'batchSyncTasks', 'deleteTask',
     'syncPendingCalendar', 'syncCalendarEvents', 'saveTeacherEmail',
-    'changeTeacherPin', 'resetTeacherPin', 'archiveMonthlyReport'
+    'changeTeacherPin', 'resetTeacherPin', 'archiveMonthlyReport', 'sendSlipEmail'
   ];
   if (writeActions.indexOf(action) !== -1) {
     if (!lock.tryLock(15000)) {
@@ -1102,6 +1106,94 @@ function doPost(e) {
       return jsonResponse({ success: true });
     }
 
+    // ------------------------------------------
+    // E. 手動寄發 B5 代調課單圖片檔並寫入寄發時間紀錄 (連線至 TRANS_SHEET_ID -> slipEmailLogs)
+    // ------------------------------------------
+    if (action === 'sendSlipEmail') {
+      const recipients = Array.isArray(payload.recipients)
+        ? payload.recipients.map(s => String(s || '').trim()).filter(s => s.indexOf('@') !== -1)
+        : [];
+      if (recipients.length === 0) {
+        return jsonResponse({ success: false, error: '未提供有效的收件 Email 信箱' });
+      }
+      const b64 = String(payload.imageBase64 || '').trim();
+      if (!b64) {
+        return jsonResponse({ success: false, error: '缺少 B5 圖片檔資料' });
+      }
+
+      const fileName = String(payload.fileName || '飛沙國中_代調課單_B5.png').trim();
+      const subject = String(payload.subject || '【飛沙國中代調課通知】B5 代調課單').trim();
+      const plainBody = String(payload.body || '檢附雲林縣立飛沙國民中學 B5 代調課單圖片檔，請查收。');
+      const bytes = Utilities.base64Decode(b64);
+      const blob = Utilities.newBlob(bytes, 'image/png', fileName);
+
+      const escapedHtmlBody = plainBody
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>');
+
+      const htmlBody = [
+        '<div style="font-family: Microsoft JhengHei, PingFang TC, sans-serif; font-size: 14px; color: #1e293b; line-height: 1.65;">',
+        `<p>${escapedHtmlBody}</p>`,
+        '<div style="margin-top: 16px;">',
+        '<img src="cid:slipImg" alt="飛沙國中 B5 代調課單" style="max-width: 100%; width: 620px; height: auto; border: 1px solid #cbd5e1; border-radius: 6px;">',
+        '</div>',
+        '</div>'
+      ].join('');
+
+      MailApp.sendEmail({
+        to: recipients.join(','),
+        subject: subject,
+        body: plainBody,
+        htmlBody: htmlBody,
+        attachments: [blob],
+        inlineImages: { slipImg: blob }
+      });
+
+      const meta = payload.meta || {};
+      const logId = 'MAIL_' + Date.now().toString(36).toUpperCase();
+      const sentAtStr = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/MM/dd HH:mm:ss');
+      const recordIdsStr = Array.isArray(meta.recordIds) ? meta.recordIds.join(',') : String(meta.recordIds || '');
+
+      const transSS = getTargetSpreadsheet('TRANS_SHEET_ID');
+      const logSheet = getOrCreateSheet(transSS, 'slipEmailLogs', [
+        'id', 'sentAt', 'weekNum', 'recordIds', 'origTeachers', 'subTeachers',
+        'recipients', 'fileName', 'sentBy', 'status'
+      ]);
+
+      const statusLabel = String(meta.statusLabel || '已寄發').trim();
+
+      logSheet.appendRow([
+        logId,
+        sentAtStr,
+        meta.weekNum || '',
+        recordIdsStr,
+        meta.origTeachers || '',
+        meta.subTeachers || '',
+        recipients.join(', '),
+        fileName,
+        meta.sentBy || '課務組長',
+        statusLabel
+      ]);
+
+      return jsonResponse({
+        success: true,
+        log: {
+          id: logId,
+          sentAt: sentAtStr,
+          weekNum: meta.weekNum || '',
+          recordIds: Array.isArray(meta.recordIds) ? meta.recordIds : recordIdsStr.split(',').filter(Boolean),
+          origTeachers: meta.origTeachers || '',
+          subTeachers: meta.subTeachers || '',
+          recipients: recipients.join(', '),
+          fileName: fileName,
+          sentBy: meta.sentBy || '課務組長',
+          status: statusLabel
+        }
+      });
+    }
+
     return jsonResponse({ success: false, error: '未知的操作指令：' + action });
 
   } catch (err) {
@@ -1111,6 +1203,11 @@ function doPost(e) {
       lock.releaseLock();
     }
   }
+}
+
+// 授權測試工具：首次加入 MailApp 寄信功能時，可在 GAS 編輯器上方選取執行一次以觸發 Google 寄信授權
+function authorizeMailPermission() {
+  Logger.log('✅ MailApp 剩餘今日寄信配額：' + MailApp.getRemainingDailyQuota());
 }
 
 // ==========================================

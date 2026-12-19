@@ -240,6 +240,12 @@ async function pullFromCloud(silent = false) {
         localStorage.setItem('feisha_tasks_115_1', JSON.stringify(data.tasks));
       } catch (e) {}
     }
+    if (Array.isArray(data.slipEmailLogs)) {
+      window.appData.slipEmailLogs = data.slipEmailLogs;
+      try {
+        localStorage.setItem('feisha_slip_email_logs_115_1', JSON.stringify(data.slipEmailLogs));
+      } catch (e) {}
+    }
 
     window.FEISHA_CLOUD.isConnected = true;
     window.FEISHA_CLOUD.lastSyncTime = new Date().toLocaleTimeString('zh-TW', { hour12: false });
@@ -281,9 +287,15 @@ async function pullTransactionsOnly() {
       if (!window.appData) window.appData = {};
       window.appData.swaps = data.swaps || [];
       window.appData.tasks = data.tasks || [];
+      if (Array.isArray(data.slipEmailLogs)) {
+        window.appData.slipEmailLogs = data.slipEmailLogs;
+      }
       try {
         localStorage.setItem('feisha_swaps_115_1', JSON.stringify(window.appData.swaps));
         localStorage.setItem('feisha_tasks_115_1', JSON.stringify(window.appData.tasks));
+        if (Array.isArray(data.slipEmailLogs)) {
+          localStorage.setItem('feisha_slip_email_logs_115_1', JSON.stringify(window.appData.slipEmailLogs));
+        }
       } catch (e) {}
 
       window.FEISHA_CLOUD.isConnected = true;

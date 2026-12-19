@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DollKit v2.0 — 3D 盲盒精品圖層搭配模組</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@700;900&display=swap" rel="stylesheet">
+  <!-- 只要載入這兩支檔案，即可在任何 HTML 網頁使用真正的 3D 盲盒精緻公仔！ -->
+  <script src="doll-assets.js"></script>
+  <script src="doll-kit.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #ffffff;
+      color: #1e293b;
+      font-family: 'Zen Maru Gothic', 'Microsoft JhengHei', sans-serif;
+    }
+    .page { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+    .hero-head {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 15px 22px; border-radius: 22px; border: 3px solid #1e293b;
+      background: linear-gradient(135deg, #fef9c3 0%, #fce7f3 50%, #e0f2fe 100%);
+      box-shadow: 0 5px 0 #1e293b;
+    }
+    .hero-head h1 { margin: 0; font-size: 24px; font-weight: 900; }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      border: 2px solid #1e293b; background: #fff; font-size: 12px; font-weight: 900;
+    }
+    .card {
+      background: #fff; border: 3px solid #1e293b; border-radius: 24px;
+      padding: 18px 22px; box-shadow: 0 6px 0 #1e293b;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+    .studio-grid { display: grid; grid-template-columns: 300px 1fr; gap: 22px; align-items: start; }
+    @media (max-width: 820px) { .studio-grid { grid-template-columns: 1fr; } }
+    .preview-stage {
+      background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f8fafc 100%);
+      border: 2.5px dashed #cbd5e1; border-radius: 20px;
+      min-height: 330px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 18px; gap: 12px;
+    }
+    .controls { display: flex; flex-direction: column; gap: 12px; }
+    .ctrl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .ctrl-label { font-size: 13px; font-weight: 900; color: #475569; min-width: 74px; }
+    .chip {
+      padding: 5px 12px; border-radius: 999px; border: 2px solid #1e293b;
+      background: #f8fafc; font-family: inherit; font-size: 12px; font-weight: 900;
+      cursor: pointer; transition: transform 0.1s ease, background 0.15s ease;
+    }
+    .chip:hover { transform: translateY(-1px); background: #fef9c3; }
+    .chip.active { background: #fde047; box-shadow: 0 2px 0 #1e293b; }
+    .face-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .face-btn {
+      width: 40px; height: 40px; padding: 0; border-radius: 999px; border: 2.5px solid #cbd5e1;
+      overflow: hidden; cursor: pointer; background: #fff; transition: transform 0.12s ease;
+    }
+    .face-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .face-btn.active { border-color: #f43f5e; transform: scale(1.14); box-shadow: 0 2px 0 #1e293b; }
+    .code-box {
+      background: #0f172a; color: #e2e8f0; border-radius: 14px; padding: 12px 14px;
+      font-family: Consolas, monospace; font-size: 12px; overflow-x: auto; white-space: pre;
+      margin: 0;
+    }
+    .btn-primary {
+      padding: 8px 18px; border-radius: 999px; border: 2.5px solid #1e293b;
+      background: linear-gradient(180deg, #ff7eb3, #f43f5e); color: #fff;
+      font-family: inherit; font-size: 13px; font-weight: 900; cursor: pointer;
+      box-shadow: 0 3px 0 #9f1239;
+    }
+    .btn-primary:active { transform: translateY(2px); box-shadow: 0 1px 0 #9f1239; }
+    .gallery-row { display: flex; flex-wrap: wrap; justify-content: space-around; align-items: flex-end; gap: 14px; padding: 10px 0; }
+    .gallery-item { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .gallery-cap { font-size: 12px; font-weight: 900; color: #334155; background: #f1f5f9; padding: 3px 11px; border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero-head">
+      <div>
+        <h1>🧸 DollKit v2.0 — 3D 盲盒精品圖層搭配模組</h1>
+        <div style="font-size:13px;font-weight:700;color:#475569;margin-top:4px;">
+          皮克斯／任天堂真實 3D 黏土渲染質感！含 22 位原裝 3D 全身去背公仔 ＋ 6 種真 3D 身材 ＋ 6 種真 3D 手勢自由混搭！
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <span class="badge">✨ 真 3D 盲盒去背質感</span>
+        <span class="badge">✅ 零相依離線直接載入</span>
+        <span class="badge">🎨 3D 黏土／水彩雙臉孔</span>
+      </div>
+    </header>
+
+    <!-- 1. 3D 盲盒自由搭配工坊 -->
+    <section class="card">
+      <h2>🎨 1. 3D 盲盒搭配工坊（精品原裝全身 / 真 3D 手勢混搭 / 真 3D 身材混搭）</h2>
+      <div class="studio-grid">
+        <div class="preview-stage">
+          <div id="studioPreview"></div>
+          <div id="studioName" style="font-size:15px;font-weight:900;color:#1e293b;text-align:center;">阮建安</div>
+          <button id="testHeroBtn" class="btn-primary">🎉 測試大公仔抱牌報喜</button>
+        </div>
+
+        <div class="controls">
+          <div class="ctrl-row">
+            <span class="ctrl-label">呈現模式</span>
+            <button class="chip mode-tab active" data-mode="gesture">✨ 真 3D 手勢混搭</button>
+            <button class="chip mode-tab" data-mode="body">🧍 真 3D 身材混搭</button>
+            <button class="chip mode-tab" data-mode="full">🏆 原裝 3D 全身公仔</button>
+          </div>
+
+          <div class="ctrl-row" style="align-items:flex-start;">
+            <span class="ctrl-label" style="margin-top:8px;">選擇角色</span>
+            <div id="faceStrip" class="face-strip"></div>
+          </div>
+
+          <div id="faceStyleRow" class="ctrl-row">
+            <span class="ctrl-label">臉孔畫風</span>
+            <button class="chip face-style-btn active" data-fs="3d">🧸 3D 黏土臉（無縫融合）</button>
+            <button class="chip face-style-btn" data-fs="watercolor">🎨 手繪水彩臉</button>
+          </div>
+
+          <div id="gestureRow" class="ctrl-row">
+            <span class="ctrl-label">3D 手勢</span>
+            <div id="gestureChips" class="ctrl-row"></div>
+          </div>
+
+          <div id="bodyRow" class="ctrl-row" style="display:none;">
+            <span class="ctrl-label">3D 身材</span>
+            <div id="bodyChips" class="ctrl-row"></div>
+          </div>
+
+          <div id="hueRow" class="ctrl-row">
+            <span class="ctrl-label">衣服換色</span>
+            <input id="hueSlider" type="range" min="0" max="360" value="0" style="width:160px;accent-color:#f43f5e;">
+            <button class="chip hue-preset active" data-h="0">原色</button>
+            <button class="chip hue-preset" data-h="55">天空藍</button>
+            <button class="chip hue-preset" data-h="140">薰衣草紫</button>
+            <button class="chip hue-preset" data-h="210">珊瑚粉</button>
+            <button class="chip hue-preset" data-h="295">暖陽黃</button>
+          </div>
+
+          <div class="ctrl-row">
+            <span class="ctrl-label">動作情緒</span>
+            <button class="chip mood-btn active" data-m="idle">待機搖擺</button>
+            <button class="chip mood-btn" data-m="run">開心小跑</button>
+            <button class="chip mood-btn" data-m="cheer">高跳歡呼</button>
+            <button class="chip mood-btn" data-m="tension">緊張發抖</button>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:12px;font-weight:900;color:#475569;">📋 貼進其他 HTML 網頁的程式碼：</span>
+              <button id="copyCodeBtn" class="chip" style="background:#d1fae5;">複製程式碼</button>
+            </div>
+            <pre id="embedCode" class="code-box"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 22 位 3D 盲盒跑跳遊樂場 -->
+    <section class="card">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+        <h2 style="margin:0;">🏃 2. 22 位 3D 盲盒跑跳遊樂場（點擊公仔會跳躍說話！）</h2>
+        <div class="ctrl-row">
+          <button class="chip pg-display active" data-dm="full">🏆 原裝3D全身</button>
+          <button class="chip pg-display" data-dm="gesture">✨ 3D手勢混搭</button>
+          <button class="chip pg-display" data-dm="body">🧍 3D身材混搭</button>
+          <span style="color:#cbd5e1;">|</span>
+          <button class="chip pg-mode active" data-mode="idle">散步</button>
+          <button class="chip pg-mode" data-mode="gogo">🔥 衝刺</button>
+          <button class="chip pg-mode" data-mode="tension">😳 發抖</button>
+          <button class="chip pg-mode" data-mode="celebrate">🎉 歡呼</button>
+          <button id="pgSayBtn" class="chip" style="background:#fef08a;">💬 隨機加油</button>
+        </div>
+      </div>
+      <div id="playgroundHost" style="border:2.5px dashed #e2e8f0;border-radius:18px;padding:12px 6px;background:#ffffff;"></div>
+    </section>
+
+    <!-- 3. 3D 盲盒 6 手勢 × 6 身材精緻總覽 -->
+    <section class="card">
+      <h2>✨ 3. 真 3D 盲盒 6 種手勢樣板 &amp; 6 種身材樣板實景套臉總覽</h2>
+      <div id="gestureGallery" class="gallery-row"></div>
+      <hr style="border:none;border-top:2px dashed #e2e8f0;margin:12px 0;">
+      <div id="bodyGallery" class="gallery-row"></div>
+    </section>
+  </div>
+
+  <script>
+    const ruan = DollFaces.byName('阮建安');
+    const studioState = {
+      ...ruan,
+      mode: 'gesture',
+      faceStyle: '3d',
+      gesture: 'heart_pose',
+      body: 'classic_mii',
+      hue: 0,
+      size: 215,
+      mood: 'idle'
+    };
+    const studioDoll = DollKit.render('#studioPreview', studioState);
+
+    const studioName = document.getElementById('studioName');
+    const embedCode = document.getElementById('embedCode');
+    const hueSlider = document.getElementById('hueSlider');
+    const gestureRow = document.getElementById('gestureRow');
+    const bodyRow = document.getElementById('bodyRow');
+    const faceStyleRow = document.getElementById('faceStyleRow');
+    const hueRow = document.getElementById('hueRow');
+
+    function refreshStudio() {
+      studioDoll.update(studioState);
+      const isFull = studioState.mode === 'full';
+      gestureRow.style.display = studioState.mode === 'gesture' ? 'flex' : 'none';
+      bodyRow.style.display = studioState.mode === 'body' ? 'flex' : 'none';
+      faceStyleRow.style.display = isFull ? 'none' : 'flex';
+      hueRow.style.display = isFull ? 'none' : 'flex';
+
+      const gLabel = DollKit.GESTURES.find(g => g.id === studioState.gesture)?.label || '';
+      const bLabel = DollKit.BODY_TYPES.find(b => b.id === studioState.body)?.label || '';
+      studioName.textContent = isFull
+        ? `${studioState.name}（原裝 3D 盲盒全身公仔）`
+        : `${studioState.name}（${studioState.mode === 'gesture' ? gLabel : bLabel}）`;
+
+      const extraProps = isFull
+        ? `    mode: 'full',`
+        : `    mode: '${studioState.mode}',\n    ${studioState.mode === 'gesture' ? `gesture: '${studioState.gesture}'` : `body: '${studioState.body}'`},\n    faceStyle: '${studioState.faceStyle}',\n    hue: ${studioState.hue},`;
+
+      embedCode.textContent =
+`<script src="../doll-kit/doll-assets.js"><\/script>
+<script src="../doll-kit/doll-kit.js"><\/script>
+<div id="myDoll"></div>
+<script>
+  DollKit.render('#myDoll', {
+    ...DollFaces.byName('${studioState.name}'),
+${extraProps}
+    mood: '${studioState.mood}',
+    size: 180
+  });
+<\/script>`;
+    }
+
+    // 22 位角色頭像選擇列
+    const faceStrip = document.getElementById('faceStrip');
+    DollFaces.ALL.forEach((f) => {
+      const btn = document.createElement('button');
+      btn.className = 'face-btn' + (f.id === studioState.id ? ' active' : '');
+      btn.title = f.name;
+      btn.innerHTML = `<img src="${f.face3d}" alt="${f.name}">`;
+      btn.addEventListener('click', () => {
+        Object.assign(studioState, f, {
+          mode: studioState.mode,
+          faceStyle: studioState.faceStyle,
+          hue: studioState.hue,
+          size: 215,
+          mood: studioState.mood
+        });
+        faceStrip.querySelectorAll('.face-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        syncChips();
+        refreshStudio();
+      });
+      faceStrip.appendChild(btn);
+    });
+
+    const bodyChips = document.getElementById('bodyChips');
+    DollKit.BODY_TYPES.forEach((bt) => {
+      const btn = document.createElement('button');
+      btn.className = 'chip';
+      btn.dataset.body = bt.id;
+      btn.textContent = bt.label;
+      btn.addEventListener('click', () => { studioState.body = bt.id; syncChips(); refreshStudio(); });
+      bodyChips.appendChild(btn);
+    });
+
+    const gestureChips = document.getElementById('gestureChips');
+    DollKit.GESTURES.forEach((gs) => {
+      const btn = document.createElement('button');
+      btn.className = 'chip';
+      btn.dataset.gesture = gs.id;
+      btn.textContent = gs.label;
+      btn.addEventListener('click', () => { studioState.gesture = gs.id; syncChips(); refreshStudio(); });
+      gestureChips.appendChild(btn);
+    });
+
+    function syncChips() {
+      bodyChips.querySelectorAll('.chip').forEach(b => b.classList.toggle('active', b.dataset.body === studioState.body));
+      gestureChips.querySelectorAll('.chip').forEach(b => b.classList.toggle('active', b.dataset.gesture === studioState.gesture));
+    }
+
+    document.querySelectorAll('.mode-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioState.mode = btn.dataset.mode;
+        document.querySelectorAll('.mode-tab').forEach(b => b.classList.toggle('active', b === btn));
+        refreshStudio();
+      });
+    });
+    document.querySelectorAll('.face-style-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioState.faceStyle = btn.dataset.fs;
+        document.querySelectorAll('.face-style-btn').forEach(b => b.classList.toggle('active', b === btn));
+        refreshStudio();
+      });
+    });
+    hueSlider.addEventListener('input', (e) => {
+      studioState.hue = Number(e.target.value);
+      refreshStudio();
+    });
+    document.querySelectorAll('.hue-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioState.hue = Number(btn.dataset.h);
+        hueSlider.value = studioState.hue;
+        document.querySelectorAll('.hue-preset').forEach(b => b.classList.toggle('active', b === btn));
+        refreshStudio();
+      });
+    });
+    document.querySelectorAll('.mood-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studioState.mood = btn.dataset.m;
+        document.querySelectorAll('.mood-btn').forEach(b => b.classList.toggle('active', b === btn));
+        refreshStudio();
+      });
+    });
+    document.getElementById('copyCodeBtn').addEventListener('click', () => {
+      navigator.clipboard?.writeText(embedCode.textContent);
+      const btn = document.getElementById('copyCodeBtn');
+      btn.textContent = '✅ 已複製！';
+      setTimeout(() => (btn.textContent = '複製程式碼'), 1600);
+    });
+    document.getElementById('testHeroBtn').addEventListener('click', () => {
+      DollKit.showHeroBanner(studioState, {
+        cheerText: '恭喜過關！太厲害啦！🎉',
+        badge: '🏆 挑戰成功',
+        title: '滿分 100 分！',
+        subtitle: '（任何數學遊戲／測驗／抽籤都能直接呼叫這個 3D 公仔報喜彈窗）',
+        duration: 4500
+      });
+    });
+
+    syncChips();
+    refreshStudio();
+
+    // 2. 22 位 3D 盲盒跑跳遊樂場 (預設展示原裝 3D 全身公仔！)
+    const pg = DollKit.mountPlayground('#playgroundHost', DollFaces.ALL, {
+      mode: 'full',
+      height: 205,
+      dollSize: 118
+    });
+    document.querySelectorAll('.pg-display').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pg.setDisplayMode(btn.dataset.dm, '3d');
+        document.querySelectorAll('.pg-display').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+    document.querySelectorAll('.pg-mode').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pg.setMode(btn.dataset.mode);
+        document.querySelectorAll('.pg-mode').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+    document.getElementById('pgSayBtn').addEventListener('click', () => {
+      pg.sayRandom('表現超級棒！給你一百分！🌟', 2600, true);
+    });
+
+    // 3. 實景總覽：6 種 3D 手勢 & 6 種 3D 身材 (直接套入真實老師 3D 臉孔！)
+    const demoPeople = [
+      DollFaces.byName('阮建安'),
+      DollFaces.byName('吳俊德'),
+      DollFaces.byName('鄭宇涵'),
+      DollFaces.byName('文鈴'),
+      DollFaces.byName('林峸鋌'),
+      DollFaces.byName('蔡世纓')
+    ];
+    const gestureGallery = document.getElementById('gestureGallery');
+    DollKit.GESTURES.forEach((gs, i) => {
+      const box = document.createElement('div');
+      box.className = 'gallery-item';
+      const slot = document.createElement('div');
+      DollKit.render(slot, { ...demoPeople[i % demoPeople.length], mode: 'gesture', gesture: gs.id, faceStyle: '3d', size: 150 });
+      const cap = document.createElement('span');
+      cap.className = 'gallery-cap';
+      cap.textContent = `${i + 1}. ${gs.label}`;
+      box.append(slot, cap);
+      gestureGallery.appendChild(box);
+    });
+
+    const bodyPeople = [
+      DollFaces.byName('銘權'),
+      DollFaces.byName('阮建安'),
+      DollFaces.byName('芷儀'),
+      DollFaces.byName('阿隆'),
+      DollFaces.byName('李妤婕'),
+      DollFaces.byName('雅萍')
+    ];
+    const bodyGallery = document.getElementById('bodyGallery');
+    DollKit.BODY_TYPES.forEach((bt, i) => {
+      const box = document.createElement('div');
+      box.className = 'gallery-item';
+      const slot = document.createElement('div');
+      DollKit.render(slot, { ...bodyPeople[i % bodyPeople.length], mode: 'body', body: bt.id, faceStyle: '3d', size: 160 });
+      const cap = document.createElement('span');
+      cap.className = 'gallery-cap';
+      cap.textContent = `${i + 1}. ${bt.label}`;
+      box.append(slot, cap);
+      bodyGallery.appendChild(box);
+    });
+  </script>
+</body>
+</html>
